@@ -9,9 +9,12 @@ process.env.LAVISH_AXI_HOST = "127.0.0.1";
 process.env.LAVISH_AXI_LINK_HOST = "127.0.0.1";
 
 import { serve, withArtifactBase } from "../src/server.js";
+import { SessionStore } from "../src/session-store.js";
 
-async function startServer(dir) {
+/** @param {string} dir @param {{ env?: NodeJS.ProcessEnv }} [options] */
+async function startServer(dir, { env } = {}) {
   const server = await serve({
+    ...(env ? { env } : {}),
     port: 0,
     host: "127.0.0.1",
     hosts: ["127.0.0.1"],
@@ -358,6 +361,34 @@ test("the gallery lists every page with its status and keeps pins", async () => 
     const sorted = (await (await fetch(`${base}/api/gallery`)).json()).entries;
     assert.equal(sorted[0].key, notesKey);
     assert.equal(sorted[0].pinned, true);
+  } finally {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a gallery reopen stores the session link on LAVISH_AXI_PUBLIC_URL", async () => {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), "lavish-gallery-public-")));
+  const { server, base } = await startServer(dir, {
+    env: { ...process.env, LAVISH_AXI_PUBLIC_URL: "https://lavish.example.test" },
+  });
+  try {
+    const file = path.join(dir, "plan.html");
+    await writeFile(file, page("Plan", "<p>plan</p>"));
+    const { key } = await openSession(base, file);
+    const other = path.join(dir, "other.html");
+    await writeFile(other, page("Other", "<p>other</p>"));
+    await openSession(base, other);
+    await fetch(`${base}/api/${key}/end`, { method: "POST", headers: { origin: base } });
+
+    const reopened = await fetch(`${base}/api/gallery/${key}/open`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: base },
+      body: "{}",
+    });
+    assert.equal(reopened.status, 200);
+    const stored = await new SessionStore(path.join(dir, "state.json")).findByKey(key);
+    assert.equal(stored.url, `https://lavish.example.test/session/${key}`);
   } finally {
     await server.close();
     await rm(dir, { recursive: true, force: true });

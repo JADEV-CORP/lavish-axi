@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0
+
+Upstream base: [lavish-axi](https://github.com/kunchenguid/lavish-axi) 0.1.100.
+
+### Changed
+
+- **Server discovery stays on loopback.** The CLI looks for a running server on its configured host and loopback only. Set `LAVISH_AXI_DISCOVER_ALL_INTERFACES=1` to also probe every local address, which only matters for a server from 0.1.77 or older. The sweep could reach VPN and tunnel addresses and trip endpoint-security tools (upstream 0.1.99).
+
+### Added
+
+- **Public session URL.** `LAVISH_AXI_PUBLIC_URL` sets the origin of session links behind a reverse proxy, for example `https://lavish.example.test`. Its hostname is allowed automatically. Reopening a page from the gallery uses it too. An invalid value stops the server from starting (upstream 0.1.100).
+
 ## 1.1.0 (2026-11-26)
 
 A page is now your own local Artifact: it starts from a template, remembers what you enter, asks the agent, takes and saves files, and keeps every version. The gallery lists every page. Everything stays on your machine. Still based on [lavish-axi](https://github.com/kunchenguid/lavish-axi) 0.1.98.
