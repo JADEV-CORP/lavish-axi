@@ -521,8 +521,10 @@ export async function serve({
     } catch (error) {
       writeLog(`[lavish] version after save failed: ${error?.message || error}`);
     }
-    reviewerRestores.delete(key);
+    // The watcher can report one write more than once, so the marker stays while saves still hold
+    // the restored content and clears on the first save that changes it.
     if (restoredByReviewer) return;
+    reviewerRestores.delete(key);
     // Working (docs/delivery-acks.md): a save after a delivery is the agent acting on what it was
     // handed. The store writes nothing when no delivered, unanswered note exists.
     store
@@ -539,8 +541,11 @@ export async function serve({
     if (shuttingDown) return null;
     const session = await store.findByKey(key);
     if (!session || !isHtmlPath(session.file)) return null;
-    const bytes = await readFile(session.file);
-    const result = await versionStore.record(key, bytes, { source });
+    // Read under the lock: a read taken before a restore and recorded after it would make stale
+    // content the newest version.
+    const result = await versionStore.withLock(key, async () =>
+      versionStore.recordUnlocked(key, await readFile(session.file), { source }),
+    );
     if (result.recorded) broadcastLiveEvent("versions", key, { count: result.count, latest: result.version.id });
     return result;
   }

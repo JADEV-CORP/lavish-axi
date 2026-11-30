@@ -215,6 +215,8 @@ test("a reviewer's restore does not mark delivered notes Working, an agent's sav
     await waitFor(async () => (await listVersions(base, key)).versions.length === 1);
     await writeFile(file, page("Plan", "<p>two</p>"));
     await waitFor(async () => (await listVersions(base, key)).versions.length === 2);
+    // The watcher can report that write again; let it settle so the delivery below comes after it.
+    await new Promise((resolve) => setTimeout(resolve, 600));
 
     const queued = await fetch(`${base}/api/${key}/prompts`, {
       method: "POST",
