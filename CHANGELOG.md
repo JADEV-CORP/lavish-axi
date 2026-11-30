@@ -12,6 +12,10 @@ Upstream base: [lavish-axi](https://github.com/kunchenguid/lavish-axi) 0.1.100.
 
 - **Public session URL.** `LAVISH_AXI_PUBLIC_URL` sets the origin of session links behind a reverse proxy, for example `https://lavish.example.test`. Its hostname is allowed automatically. Reopening a page from the gallery uses it too. An invalid value stops the server from starting (upstream 0.1.100).
 
+### Fixed
+
+- **Restoring a version.** A save the server was still reading when you restored could become the newest version, so the history showed old content the page no longer held. Restoring also no longer shows the agent as working on your notes.
+
 ## 1.1.0 (2026-11-26)
 
 A page is now your own local Artifact: it starts from a template, remembers what you enter, asks the agent, takes and saves files, and keeps every version. The gallery lists every page. Everything stays on your machine. Still based on [lavish-axi](https://github.com/kunchenguid/lavish-axi) 0.1.98.
