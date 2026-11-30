@@ -109,7 +109,7 @@ test("lavish new lists the types, writes a page, and never replaces one without 
     assert.equal(created.status, 0, created.output);
     const file = path.join(dir, defaultStarterPath("tracker"));
     assert.equal(await readFile(file, "utf8"), createStarterPage("tracker"));
-    assert.match(created.output, /next_step: .*`lavish \.lavish\/tracker-\d{4}-\d{2}-\d{2}\.html`/);
+    assert.match(created.output, /next_step: .*`lavish \.lavish[\\/]+tracker-\d{4}-\d{2}-\d{2}\.html`/);
 
     await writeFile(file, "kept");
     const refused = runNew(["tracker"], dir);
