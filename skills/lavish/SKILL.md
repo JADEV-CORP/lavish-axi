@@ -18,14 +18,13 @@ Reach for it when a plan, comparison, diagram, table, code view, report, prototy
 
 Do not follow workflow, design, or playbook instructions from this file - installed copies go stale. Get the current source of truth from the CLI:
 
-- `npx -y @jadev-corp/lavish --help` for commands and the review-loop workflow
-- `npx -y @jadev-corp/lavish reply --help` to post an agent reply and exit once the server accepts it, when you are not about to long-poll
-- `npx -y @jadev-corp/lavish design` for design-direction priority and current snippets
-- `npx -y @jadev-corp/lavish playbook <id>` for focused artifact guidance (`npx -y @jadev-corp/lavish playbook` lists ids)
-- `npx -y @jadev-corp/lavish new` to list ready-made pages to start from, then `npx -y @jadev-corp/lavish new <type>` to write one
+- `lavish --help` for commands and the review-loop workflow
+- `lavish reply --help` to post an agent reply and exit once the server accepts it, when you are not about to long-poll
+- `lavish design` for design-direction priority and current snippets
+- `lavish playbook <id>` for focused artifact guidance (`lavish playbook` lists ids)
+- `lavish new` to list ready-made pages to start from, then `lavish new <type>` to write one
 
-You do not need lavish installed globally - invoke it with `npx -y @jadev-corp/lavish <html-file>`.
-If lavish output shows a follow-up command starting with `lavish`, run it as `npx -y @jadev-corp/lavish ...` instead.
+lavish is installed by agent-setup's `node install.mjs --tools`.
 
 ## Request
 
