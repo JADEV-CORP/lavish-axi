@@ -83,12 +83,12 @@ test("createSkillMarkdown stays a short stub that defers to the CLI", () => {
 
   assert.ok(md.length <= MAX_SKILL_MARKDOWN_CHARS, "the generated skill stays drastically smaller than CLI guidance");
   assert.match(md, /Lavish Editor/);
-  assert.match(md, /`npx -y @jadev-corp\/lavish --help`/);
-  assert.match(md, /`npx -y @jadev-corp\/lavish reply --help`/);
+  assert.match(md, /`lavish --help`/);
+  assert.match(md, /`lavish reply --help`/);
   assert.match(md, /not about to long-poll/);
-  assert.match(md, /`npx -y @jadev-corp\/lavish design`/);
-  assert.match(md, /`npx -y @jadev-corp\/lavish playbook <id>`/);
-  assert.match(md, /`npx -y @jadev-corp\/lavish new <type>`/);
+  assert.match(md, /`lavish design`/);
+  assert.match(md, /`lavish playbook <id>`/);
+  assert.match(md, /`lavish new <type>`/);
   assert.match(md, /stale/i);
 });
 
@@ -131,13 +131,11 @@ test("createSkillMarkdown omits setup guidance", () => {
   assert.doesNotMatch(md, /setup plugin/);
 });
 
-test("createSkillMarkdown uses non-interactive npx commands", () => {
+test("createSkillMarkdown runs the globally installed lavish command", () => {
   const md = createSkillMarkdown();
 
-  assert.match(md, /`npx -y @jadev-corp\/lavish <html-file>`/);
-  assert.match(md, /If lavish output shows a follow-up command starting with `lavish`/);
-  assert.match(md, /run it as `npx -y @jadev-corp\/lavish/);
-  assert.doesNotMatch(md, /`npx (?!-y )/);
-  assert.doesNotMatch(md, /Run `lavish /);
-  assert.doesNotMatch(md, /lavish-axi/, "the skill names the npm package, not the old command");
+  assert.match(md, /lavish is installed by agent-setup's `node install\.mjs --tools`\./);
+  assert.doesNotMatch(md, /npx/);
+  assert.doesNotMatch(md, /installed globally/);
+  assert.doesNotMatch(md, /lavish-axi/, "the skill names the lavish command, not the old command");
 });
