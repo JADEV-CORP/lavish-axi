@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 (2026-12-03)
+
+### Fixed
+
+- **Skill command.** The lavish skill runs `lavish` from PATH instead of `npx -y @jadev-corp/lavish`. The package is not on npm yet, so the `npx` call returned a 404.
+
 ## 1.2.0
 
 Upstream base: [lavish-axi](https://github.com/kunchenguid/lavish-axi) 0.1.100.
