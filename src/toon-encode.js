@@ -87,7 +87,10 @@ export function toonHeader(length, key, fields) {
 
 export function toonInline(values, key) {
   const header = toonHeader(values.length, key);
-  return values.length === 0 ? header : header + " " + values.map(toonPrimitive).join(",");
+  if (values.length > 0) return header + " " + values.map(toonPrimitive).join(",");
+  // Since @toon-format/toon 2.3.0 an empty array under a key is `key: []`. A keyless one inside a
+  // list keeps the `[0]:` header (the root case is handled in encodeToon).
+  return key === undefined ? header : toonKey(key) + ": []";
 }
 
 /** The field list when every row is a flat object with the first row's keys, else undefined. */
@@ -159,7 +162,7 @@ export function toonListItemLines(lines, item, depth) {
   } else if (toonIsPrimitive(firstValue)) {
     toonLine(lines, depth, "- " + toonKey(firstKey) + ": " + toonPrimitive(firstValue));
   } else if (Array.isArray(firstValue)) {
-    if (firstValue.every(toonIsPrimitive)) toonLine(lines, depth, "- " + toonKey(firstKey) + toonInline(firstValue));
+    if (firstValue.every(toonIsPrimitive)) toonLine(lines, depth, "- " + toonInline(firstValue, firstKey));
     else {
       toonLine(lines, depth, "- " + toonKey(firstKey) + toonHeader(firstValue.length));
       for (const nested of firstValue) toonListItemLines(lines, nested, depth + 2);
@@ -177,6 +180,8 @@ export function encodeToon(value) {
   /** @type {string[]} */
   const lines = [];
   if (toonIsPrimitive(normalized)) return toonPrimitive(normalized);
+  // An empty array at the root is a bare `[]` since @toon-format/toon 2.3.0.
+  if (Array.isArray(normalized) && normalized.length === 0) return "[]";
   if (Array.isArray(normalized)) toonArrayLines(lines, undefined, normalized, 0);
   else toonObjectLines(lines, normalized, 0);
   return lines.join("\n");

@@ -1,0 +1,46 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    # Matches minimumReleaseAge (7 days) in pnpm-workspace.yaml: pnpm refuses anything newer.
+    cooldown:
+      default-days: 7
+      exclude:
+        - axi-sdk-js
+    ignore:
+      # Pinned exactly for the whiteboard converter. A bump needs a live re-probe of native
+      # Mermaid conversion first (docs/invariants.md, test/whiteboard-pins.test.js).
+      - dependency-name: "mermaid"
+      - dependency-name: "@excalidraw/excalidraw"
+      - dependency-name: "@excalidraw/mermaid-to-excalidraw"
+    commit-message:
+      prefix: "fix(deps)"
+      prefix-development: "chore(deps)"
+    groups:
+      # Bundled into dist/composer and dist/whiteboard, so they ship with every release although
+      # package.json lists them as devDependencies. First match wins.
+      bundled:
+        patterns:
+          - "@tiptap/*"
+          - "@fontsource-variable/inter"
+          - "react"
+          - "react-dom"
+        update-types: [minor, patch]
+      dev-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
