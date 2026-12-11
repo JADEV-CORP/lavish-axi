@@ -6099,7 +6099,11 @@ test("a disconnect during immediate feedback take requeues the batch without wor
 
     const presence = await startPresenceStream(base, key);
     try {
-      assert.equal(await presence.next(), "waiting");
+      // The server sees the dropped poll socket on its own schedule, so a slow runner can still
+      // report the poll as listening at first. Wait it out; working must never show up.
+      let state = await presence.next();
+      while (state === "listening") state = await presence.next();
+      assert.equal(state, "waiting");
     } finally {
       await presence.close();
     }
