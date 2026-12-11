@@ -72,7 +72,7 @@ const cases = {
       {},
     ],
   },
-  "arrays of arrays": { grid: [[1, 2], [3]], deeper: [[{ a: 1 }]] },
+  "arrays of arrays": { grid: [[1, 2], [3]], deeper: [[{ a: 1 }]], empty: [[], [[]]] },
   "dates and collections": {
     when: new Date("2026-10-21T00:00:00Z"),
     set: new Set(["a", "b"]),
