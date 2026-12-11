@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.2 (2026-12-11)
+
+### Security
+
+- **Dependencies.** Clears 36 Dependabot alerts, including the critical ones in `cross-spawn` and `proxy-addr`. `cross-spawn` 7.1.2, `express` 5.3 (with fixed `body-parser`, `proxy-addr` and `qs`), `undici` 7.30.3 and `ws` 8.23.1 for the server. In the whiteboard bundle, narrow overrides for `lodash-es`, `nanoid` and `katex`. Mermaid stays pinned at 11.12.1 for the whiteboard converter. Its advisories wait on the converter 3.x upgrade, and until then it runs only inside the sandboxed whiteboard frame.
+
+### Changed
+
+- **TOON output.** An empty array is now `key: []`, or a bare `[]` at the root, as in `@toon-format/toon` 2.3.0.
+
 ## 1.2.1 (2026-12-03)
 
 ### Fixed
