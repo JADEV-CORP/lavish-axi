@@ -329,7 +329,7 @@ export function createDesignOutput() {
       how: 'Append one entry per round to the `data-lavish-revisions` JSON (oldest first, stable `id`s), and put `data-lavish-revision="<id>"` on each block you actually edited or added. Lavish reads them and never restyles the page, so the saved file looks the same opened directly.',
     },
     tab_meta:
-      "Opt-in: a long-lived artifact can show live state on the background browser tab with `window.lavish?.setDocumentMeta?.({ title, icon })`; see the README.",
+      "Opt-in: a long-lived artifact can show live state on the background browser tab with `window.lavish?.setDocumentMeta?.({ title, icon })`; see Live tab title and icon in the reference (https://github.com/kunchenguid/lavish-axi/blob/main/docs/reference.md#how-it-works).",
     theme_usage: [
       'Default to `<html data-theme="lavish-auto">` (the template has it): it follows the light or dark mode and theme preset of the editor. `lavish` and `lavish-dark` pin one side. All three ship inline in the CDN snippet. Pick a DaisyUI theme from the list below only when the user asked for one.',
       'Set a nested section theme with `<section data-theme="night">`.',
