@@ -4,7 +4,8 @@
 <p align="center"><b>Your agent asks on a page. You answer in one click. It gets every answer.</b></p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@jadev-corp/lavish"><img alt="npm" src="https://img.shields.io/npm/v/@jadev-corp/lavish?style=flat-square" /></a>
+  <a href="https://github.com/JADEV-CORP/lavish-axi/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JADEV-CORP/lavish-axi?style=flat-square" /></a>
+  <a href="https://github.com/JADEV-CORP/lavish-axi/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JADEV-CORP/lavish-axi/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" />
   <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=flat-square" />
   <a href="https://github.com/kunchenguid/lavish-axi"><img alt="Based on lavish-axi" src="https://img.shields.io/badge/based%20on-lavish--axi-black?style=flat-square" /></a>
