@@ -30,6 +30,15 @@ repository.
 
 ## Install and update
 
+The package is not on npm yet. Until it is, install the file of the latest GitHub release:
+
+```sh
+npm i -g https://github.com/JADEV-CORP/lavish-axi/releases/download/v1.2.1/jadev-corp-lavish-1.2.1.tgz
+lavish --version
+```
+
+The rest of this section applies once the package is on npm.
+
 ```sh
 npm i -g @jadev-corp/lavish
 lavish --version
