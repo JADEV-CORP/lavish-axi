@@ -27,19 +27,17 @@ The recording above is real: [demo/release-workflow.html](demo/release-workflow.
 
 ## Install
 
-Node 22 or later.
+Node 22 or later. The package is on GitHub releases, not on npm yet.
 
 ```sh
-npm i -g @jadev-corp/lavish
+npm i -g https://github.com/JADEV-CORP/lavish-axi/releases/download/v1.2.1/jadev-corp-lavish-1.2.1.tgz
 lavish --version
 lavish setup plugin    # optional: register it with VS Code, Cursor and Copilot CLI
 ```
 
-To try it without installing anything: `npx -y @jadev-corp/lavish --help`.
-
 `lavish-axi` still works as an alias for `lavish`, so agents, hooks and skills written for it keep working. Coming from the 0.1.x tarball? Run `npm rm -g lavish-axi` first: both packages provide the `lavish-axi` command.
 
-Update with `lavish update`. `lavish update --check` only reports. Open reviews also show **Update** in the top bar when a newer version is on npm.
+To update, run the install command again with the file of the [latest release](https://github.com/JADEV-CORP/lavish-axi/releases/latest). `lavish update` needs the npm package, so it does not work yet.
 
 For diagrams, install the [draw.io desktop app](https://github.com/jgraph/drawio-desktop/releases) (open source): `brew install --cask drawio` on macOS, `winget install JGraph.Draw` on Windows.
 
