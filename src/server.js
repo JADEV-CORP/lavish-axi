@@ -1989,7 +1989,9 @@ export async function serve({
         const info = await lstat(session.file).catch(() => null);
         if (!info || !info.isFile()) return null;
         // What the page holds now is kept first, so a restore never loses the latest state.
-        await versionStore.recordUnlocked(session.key, await readFile(session.file), { source: "save" });
+        const current = await readFile(session.file);
+        await versionStore.checkRestore(session.key, current, found.version);
+        await versionStore.recordUnlocked(session.key, current, { source: "save" });
         reviewerRestores.set(session.key, found.version.hash);
         await writeFile(session.file, found.bytes);
         return versionStore.recordUnlocked(session.key, found.bytes, { source: "restore", restoredFrom: id });
