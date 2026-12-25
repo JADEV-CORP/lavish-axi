@@ -21,7 +21,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
-import { summarizeVersionChange } from "./version-diff.js";
+import { formatBytes, summarizeVersionChange } from "./version-diff.js";
 
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -102,13 +102,16 @@ export function planVersionPrune(versions, stored, { maxVersions, maxPageBytes }
   return { kept, dropHashes };
 }
 
+// Null when the list, or any entry in it, cannot be read: an entry left out here would lose its
+// stored object at the next save.
 function normalizeIndex(raw) {
+  if (!Array.isArray(raw?.versions)) return null;
   const versions = [];
   const seenIds = new Set();
-  for (const entry of Array.isArray(raw?.versions) ? raw.versions : []) {
-    if (!entry || typeof entry !== "object") continue;
+  for (const entry of raw.versions) {
+    if (!entry || typeof entry !== "object") return null;
     const id = Number(entry.id);
-    if (!Number.isSafeInteger(id) || id < 1 || seenIds.has(id) || !isValidHash(entry.hash)) continue;
+    if (!Number.isSafeInteger(id) || id < 1 || seenIds.has(id) || !isValidHash(entry.hash)) return null;
     seenIds.add(id);
     versions.push({
       id,
@@ -125,6 +128,14 @@ function normalizeIndex(raw) {
   const lastId = versions.length ? versions[versions.length - 1].id : 0;
   const nextId = Number.isSafeInteger(raw?.next_id) && raw.next_id > lastId ? raw.next_id : lastId + 1;
   return { format: VERSION_INDEX_FORMAT, next_id: nextId, versions };
+}
+
+/**
+ * An error the routes answer with its status.
+ * @returns {Error & { statusCode: number, code: string }}
+ */
+function versionStoreError(code, message) {
+  return Object.assign(new Error(message), { code, statusCode: 409 });
 }
 
 export class VersionStore {
@@ -166,13 +177,57 @@ export class VersionStore {
     return run;
   }
 
+  // A damaged list stops here, before a save could take it for an empty one and delete the objects.
   async readIndex(key) {
+    let index = null;
     try {
-      return normalizeIndex(JSON.parse(await readFile(path.join(this.dirFor(key), "index.json"), "utf8")));
+      index = normalizeIndex(JSON.parse(await readFile(path.join(this.dirFor(key), "index.json"), "utf8")));
     } catch (error) {
-      if (error && (error.code === "ENOENT" || error instanceof SyntaxError)) return normalizeIndex(null);
-      throw error;
+      if (error?.code === "ENOENT") return { format: VERSION_INDEX_FORMAT, next_id: 1, versions: [] };
+      if (!(error instanceof SyntaxError)) throw error;
     }
+    if (index) return index;
+    throw versionStoreError(
+      "VERSIONS_DAMAGED",
+      `The version list of this page is damaged, so no version is saved or restored. Its stored versions are kept in versions/${key} in the state directory. Move that folder away to start a new list.`,
+    );
+  }
+
+  /**
+   * Throws when restoring `target` over `bytes`, what the page holds now, would lose `bytes`. It
+   * writes nothing: saving first and refusing after could push `target` itself out of a short list.
+   * The caller holds the page's lock.
+   * @param {string} key
+   * @param {Buffer} bytes
+   * @param {{ hash: string }} target the version to restore
+   */
+  async checkRestore(key, bytes, target) {
+    const hash = contentHash(bytes);
+    if (hash === target.hash) return;
+    const { versions } = await this.readIndex(key);
+    const saved = versions.some((version) => version.hash === hash);
+    let reason = null;
+    if (!this.enabled) {
+      if (!saved) reason = "saving versions is off (LAVISH_AXI_VERSIONS=0)";
+    } else {
+      const stored = new Map(versions.map((version) => [version.hash, version.stored]));
+      const next = versions.map((version) => ({ hash: version.hash }));
+      if (next.at(-1)?.hash !== hash) {
+        if (bytes.length > this.limits.maxVersionBytes)
+          reason = `it is over ${formatBytes(this.limits.maxVersionBytes)}, the most a version can hold`;
+        else if (!saved) stored.set(hash, (await gzipAsync(bytes, { level: 6 })).length);
+        next.push({ hash });
+      }
+      next.push({ hash: target.hash });
+      const { kept } = planVersionPrune(next, stored, this.limits);
+      if (!reason && !kept.some((version) => version.hash === hash))
+        reason = "the version limit (LAVISH_AXI_VERSIONS_MAX or LAVISH_AXI_VERSIONS_MAX_MB) would drop it at once";
+    }
+    if (!reason) return;
+    throw versionStoreError(
+      "RESTORE_UNSAVED",
+      `The page was not changed: what it holds now cannot be kept as a version, because ${reason}. Copy the page file first if you want this restore.`,
+    );
   }
 
   async #writeIndex(key, index) {

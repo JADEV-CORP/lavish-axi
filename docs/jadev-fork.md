@@ -293,7 +293,11 @@ Storage lives in the state directory, one folder per page key:
 
 Limits: 50 versions per page (`LAVISH_AXI_VERSIONS_MAX`), 25 MB of stored objects per page
 (`LAVISH_AXI_VERSIONS_MAX_MB`), and no version for a save over 10 MB. The oldest go first; the newest always stays.
-`LAVISH_AXI_VERSIONS=0` stops recording; stored versions still list, show and restore.
+`LAVISH_AXI_VERSIONS=0` stops recording; stored versions still list and show.
+
+A restore refuses, and changes nothing, when what the page holds now cannot be kept: recording is off and it was never
+saved, it is over 10 MB, or the limits would drop it at once (a limit of 1). A damaged `index.json` stops saves and
+restores for that page and deletes nothing; move the page's folder away to start a new list.
 
 What versions do not cover: images, styles and scripts beside the page are not versioned. A version renders with the
 page's current assets. Text a script builds at runtime is not in the text diff; the HTML diff shows its source. Saves

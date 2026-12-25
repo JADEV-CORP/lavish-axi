@@ -122,9 +122,13 @@
     if (!versions.length) sub.textContent = "Loading the saved versions…";
     try {
       const response = await fetch(api(""), { cache: "no-store" });
-      if (!response.ok) throw new Error("list failed");
       const data = await response.json();
       if (request !== listRequest) return;
+      if (response.status === 409) {
+        sub.textContent = data.error;
+        return;
+      }
+      if (!response.ok) throw new Error("list failed");
       const previous = versionById(selectedId);
       versions = Array.isArray(data.versions) ? data.versions : [];
       const count = versions.length;

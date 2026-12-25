@@ -1,0 +1,102 @@
+// Portions copyright (c) 2026 JADEV-CORP. MIT License, see LICENSE.
+// A restore overwrites the page file, so it must refuse when what the page holds now cannot be kept.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { serve } from "../src/server.js";
+import { canonicalFile, sessionKey } from "../src/session-store.js";
+import { VersionStore, versionsRoot } from "../src/version-store.js";
+
+const BIN = fileURLToPath(new URL("../bin/lavish-axi.js", import.meta.url));
+const page = (text) => `<!doctype html><title>Plan</title><p>${text}</p>\n`;
+
+const cases = [
+  { name: "versions off", env: { LAVISH_AXI_VERSIONS: "0" }, edit: page("edited"), why: /saving versions is off/ },
+  { name: "a page over 10 MB", env: {}, edit: page("x".repeat(10 * 1024 * 1024)), why: /it is over 10/ },
+  { name: "a limit of 1", env: { LAVISH_AXI_VERSIONS_MAX: "1" }, edit: page("edited"), why: /version limit/ },
+];
+
+// A page saved as version 1.
+async function fixture(t) {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), "lavish-restore-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "plan.html");
+  await writeFile(file, page("one"));
+  const key = sessionKey(await canonicalFile(file));
+  const store = new VersionStore(versionsRoot(dir));
+  await store.record(key, Buffer.from(page("one")));
+  return { dir, file, key, store };
+}
+
+async function assertUntouched({ file, key, store }, edit) {
+  assert.ok((await readFile(file, "utf8")) === edit, "the page keeps its edit");
+  assert.equal((await store.read(key, 1)).bytes.toString(), page("one"), "version 1 is still there");
+}
+
+function cliRestore({ dir, file }, env) {
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [BIN, "versions", file, "--restore", "1"],
+      { env: { ...process.env, LAVISH_AXI_STATE_DIR: dir, ...env } },
+      (error, stdout) => resolve({ failed: Boolean(error), stdout }),
+    );
+  });
+}
+
+for (const { name, env, edit, why } of cases) {
+  test(`the CLI refuses a restore that would lose the page: ${name}`, async (t) => {
+    const f = await fixture(t);
+    await writeFile(f.file, edit);
+    const { failed, stdout } = await cliRestore(f, env);
+    await assertUntouched(f, edit);
+    assert.equal(failed, true);
+    assert.match(stdout, /The page was not changed/);
+    assert.match(stdout, why);
+  });
+
+  test(`the server refuses a restore that would lose the page: ${name}`, async (t) => {
+    const f = await fixture(t);
+    const server = await serve({
+      env: { ...process.env, ...env },
+      port: 0,
+      host: "127.0.0.1",
+      hosts: ["127.0.0.1"],
+      stateFile: path.join(f.dir, "state.json"),
+      idleTimeoutMs: null,
+    });
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const post = (url, body) =>
+        fetch(base + url, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: base },
+          body: JSON.stringify(body),
+        });
+      assert.equal((await post("/api/sessions", { file: f.file })).status, 200);
+      // Opening saves a version in the background; the list answers once that is done.
+      assert.equal((await fetch(`${base}/api/${f.key}/versions`)).status, 200);
+      await writeFile(f.file, edit);
+      const response = await post(`/api/${f.key}/versions/1/restore`, {});
+      await assertUntouched(f, edit);
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).error, why);
+    } finally {
+      await server.close();
+    }
+  });
+}
+
+test("versions off still restores when what the page holds now is already saved", async (t) => {
+  const f = await fixture(t);
+  await f.store.record(f.key, Buffer.from(page("two")));
+  await writeFile(f.file, page("two"));
+  const { failed } = await cliRestore(f, { LAVISH_AXI_VERSIONS: "0" });
+  assert.equal(failed, false);
+  assert.equal(await readFile(f.file, "utf8"), page("one"));
+});

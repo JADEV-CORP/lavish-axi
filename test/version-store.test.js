@@ -156,14 +156,24 @@ test("a damaged object is refused rather than restored", async () => {
   });
 });
 
-test("a corrupt index starts a fresh list instead of failing", async () => {
+test("a damaged index stops the next save and keeps every stored version", async () => {
   await withStore({}, async (store) => {
-    await store.record(KEY, page("a"));
-    await writeFile(path.join(store.dirFor(KEY), "index.json"), "{not json");
-    const result = await store.record(KEY, page("b"));
-    assert.equal(result.recorded, true);
-    assert.equal(result.version.id, 1);
-    assert.equal(result.version.summary.kind, "first");
+    for (const text of ["a", "b", "c"]) await store.record(KEY, page(text));
+    const dir = store.dirFor(KEY);
+    const index = path.join(dir, "index.json");
+    const whole = await readFile(index, "utf8");
+    const files = await readdir(dir);
+    const badEntry = JSON.parse(whole);
+    badEntry.versions[0].hash = "?";
+    for (const damaged of [whole.slice(0, 80), "", "null", "{}", JSON.stringify(badEntry)]) {
+      await writeFile(index, damaged);
+      await assert.rejects(() => store.record(KEY, page("d")), { code: "VERSIONS_DAMAGED" }, damaged);
+      await assert.rejects(() => store.list(KEY), /version list of this page is damaged/);
+      assert.deepEqual(await readdir(dir), files);
+      assert.equal(await readFile(index, "utf8"), damaged, "the damaged list is left for repair");
+    }
+    await writeFile(index, whole);
+    assert.equal((await store.record(KEY, page("d"))).version.id, 4, "a repaired list carries on");
   });
 });
 
