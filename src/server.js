@@ -10,7 +10,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import chokidar from "chokidar";
-import express from "express";
 
 import {
   classifySevereTextOverflow,
@@ -433,6 +432,8 @@ export async function serve({
   let attachmentSweepTimer = null;
   let bindRecoveryTimer = null;
   let tailscaleRecoveryTimer = null;
+  // Loaded here, not at the top: every CLI command imports this file, and express was half its start.
+  const { default: express } = await import("express");
   const app = express();
   const store = new SessionStore(stateFile);
   // Page versions and gallery pins live beside state.json (src/version-store.js, src/gallery.js).
