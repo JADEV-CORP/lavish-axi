@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+Upstream base: [lavish-axi](https://github.com/kunchenguid/lavish-axi) 0.1.101.
+
+### Fixed
+
+- **Emoji in page text.** Text cut for a snapshot or an annotation no longer ends on half an emoji, and `state.json` stores a lone half as `U+FFFD`. A strict JSON reader of `state.json` failed on it before (upstream 0.1.101).
+
+### Changed
+
+- **Docs.** Upstream's full guide is now `docs/reference.md`, with install options in `docs/install.md`. They replace `docs/upstream-readme.md`. CLI help links to the reference instead of the README. Upstream's translated READMEs are not taken.
+
 ## 1.2.2 (2026-12-11)
 
 ### Security

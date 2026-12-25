@@ -433,6 +433,8 @@ The package is kept lean. These upstream parts are gone from the repository and 
 - Upstream's release and PR tooling: release-please (`release-please.yml`, its config and manifest),
   `no-mistakes-required.yml` and `guard-generated-files.yml`. CI is `ci.yml`, releases are `jadev-release.yml`.
 - Maintainer-only material: `task-evidence/` and the internal `lavish-design` brand skill under `.agents/`.
+- Upstream's short README and its translations (`README.<lang>.md`). The fork has its own `README.md`; upstream's
+  full guide stays as `docs/reference.md` and `docs/install.md`.
 
 An upstream merge that touches any of these stops on a modify/delete conflict: keep the deletion (`git rm`).
 `test/package-json.test.js` fails if an upstream workflow comes back.
