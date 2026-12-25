@@ -37,7 +37,7 @@ jobs:
           wait $types || failed=1
           exit $failed
 
-  # Each OS runs the test files in three parts. The install builds dist/ (its prepare script) and
+  # Each OS runs the test files in two halves. The install builds dist/ (its prepare script) and
   # fails when the build does.
   test:
     runs-on: ${{ matrix.os }}
@@ -45,7 +45,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        shard: [1, 2, 3]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - run: corepack enable pnpm
@@ -54,4 +54,4 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test --test-shard=${{ matrix.shard }}/3
+      - run: pnpm test --test-shard=${{ matrix.shard }}/2
