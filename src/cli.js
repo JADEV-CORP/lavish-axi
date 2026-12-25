@@ -1082,7 +1082,9 @@ export function createVersionsOutput({ file, versions, currentHash = "", enabled
       })),
     ...(enabled
       ? {}
-      : { note: "Saving new versions is off (LAVISH_AXI_VERSIONS=0). Stored versions still list and restore." }),
+      : {
+          note: "Saving new versions is off (LAVISH_AXI_VERSIONS=0). Stored versions still list. A restore needs what the page holds now to be saved already.",
+        }),
     help: [
       `Run \`lavish versions ${file} --show <n>\` to print version n's HTML, or add \`--out <path>\` to write it to a file`,
       `Run \`lavish versions ${file} --restore <n>\` only when the user asks for an earlier state: it writes version n back to the page, keeps what the page holds now as a version first, and saves the restore as the newest version`,
@@ -1139,7 +1141,9 @@ async function versionsCommand(args) {
         ]);
       }
       // What the page holds now is kept first, so a restore never loses the latest state.
-      await store.recordUnlocked(key, await readFile(absolute), { source: "cli" });
+      const current = await readFile(absolute);
+      await store.checkRestore(key, current, found.version);
+      await store.recordUnlocked(key, current, { source: "cli" });
       await writeFile(absolute, found.bytes);
       return store.recordUnlocked(key, found.bytes, { source: "restore", restoredFrom: id });
     });
