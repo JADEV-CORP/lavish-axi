@@ -271,6 +271,10 @@ test("restore refuses an ended review and a page swapped for a symlink", async (
     assert.equal(swapped.status, 409);
     assert.equal(await readFile(outside, "utf8"), "<p>outside</p>", "nothing is written through the link");
 
+    // A second open review keeps the server up: ending the last one stops it.
+    const other = path.join(dir, "other.html");
+    await writeFile(other, page("Other", "<p>other</p>"));
+    await openSession(base, other);
     await fetch(`${base}/api/${key}/end`, { method: "POST", headers: { origin: base } });
     const ended = await fetch(`${base}/api/${key}/versions/1/restore`, {
       method: "POST",
