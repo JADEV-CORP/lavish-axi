@@ -15,7 +15,7 @@ concurrency:
 # on Windows.
 
 jobs:
-  # The same answer on every OS, so once is enough. The three run side by side, and all report.
+  # ESLint gives the same answer on every OS, so once is enough.
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -26,19 +26,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Lint, format and types
-        run: |
-          pnpm run lint & lint=$!
-          pnpm run format:check & format=$!
-          pnpm run typecheck & types=$!
-          failed=0
-          wait $lint || failed=1
-          wait $format || failed=1
-          wait $types || failed=1
-          exit $failed
+      - run: pnpm run lint
 
   # Each OS runs the test files in two halves. The install builds dist/ (its prepare script) and
-  # fails when the build does.
+  # fails when the build does. The second half is the shorter one on Windows, the slowest OS, so it also
+  # checks format and types.
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -54,4 +46,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - if: matrix.shard == 2
+        run: pnpm run format:check
+      - if: matrix.shard == 2
+        run: pnpm run typecheck
       - run: pnpm test --test-shard=${{ matrix.shard }}/2
