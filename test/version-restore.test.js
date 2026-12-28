@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import WebSocket from "ws";
 
+import { replacePage } from "../src/atomic-write.js";
 import { serve } from "../src/server.js";
 import { canonicalFile, sessionKey } from "../src/session-store.js";
 import { VersionStore, versionsRoot } from "../src/version-store.js";
@@ -158,7 +159,7 @@ test("the server replaces the page in one step, and the open review reloads", { 
     assert.equal(await readFile(old, "utf8"), page("two"), "the old page was never written to");
     assert.equal(await reloaded, true);
     // The watcher follows the new file: a later save becomes a version.
-    await writeFile(f.file, page("three"));
+    await replacePage(f.file, page("three"));
     while ((await f.store.list(f.key)).length < 4) await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal((await f.store.read(f.key, 4)).bytes.toString(), page("three"));
   } finally {
