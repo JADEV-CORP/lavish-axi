@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Faster commands.** Commands such as `lavish --version` and `lavish playbook` start about twice as fast: the CLI loads `express` only when it starts the server.
+
 ## 1.2.2 (2026-12-11)
 
 ### Security
