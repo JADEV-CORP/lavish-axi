@@ -1,5 +1,6 @@
 // Portions copyright (c) 2026 JADEV-CORP. MIT License, see LICENSE.
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -174,6 +175,33 @@ test("a damaged index stops the next save and keeps every stored version", async
     }
     await writeFile(index, whole);
     assert.equal((await store.record(KEY, page("d"))).version.id, 4, "a repaired list carries on");
+  });
+});
+
+test("a missing index beside stored versions counts as damaged, never as an empty list", async () => {
+  await withStore({}, async (store) => {
+    assert.deepEqual(await store.list(KEY), [], "a page that never had versions has an empty list");
+    for (const text of ["a", "b", "c"]) await store.record(KEY, page(text));
+    const dir = store.dirFor(KEY);
+    await rm(path.join(dir, "index.json"));
+    const objects = await readdir(dir);
+    assert.equal(objects.length, 3);
+    await assert.rejects(() => store.record(KEY, page("d")), { code: "VERSIONS_DAMAGED" });
+    await assert.rejects(() => store.list(KEY), { code: "VERSIONS_DAMAGED" });
+    assert.deepEqual(await readdir(dir), objects, "every stored version stays");
+
+    await rm(dir, { recursive: true });
+    assert.equal((await store.record(KEY, page("d"))).version.id, 1, "moving the folder away starts a new list");
+  });
+});
+
+test("the list stays readable while the first version is being saved", async () => {
+  await withStore({}, async (store) => {
+    const bytes = Buffer.concat([page("big"), crypto.randomBytes(2 * 1024 * 1024)]);
+    let saving = true;
+    const save = store.record(KEY, bytes).finally(() => (saving = false));
+    while (saving) assert.ok((await store.list(KEY)).length <= 1);
+    assert.equal((await save).version.id, 1);
   });
 });
 

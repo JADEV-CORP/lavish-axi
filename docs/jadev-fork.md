@@ -296,8 +296,9 @@ Limits: 50 versions per page (`LAVISH_AXI_VERSIONS_MAX`), 25 MB of stored object
 `LAVISH_AXI_VERSIONS=0` stops recording; stored versions still list and show.
 
 A restore refuses, and changes nothing, when what the page holds now cannot be kept: recording is off and it was never
-saved, it is over 10 MB, or the limits would drop it at once (a limit of 1). A damaged `index.json` stops saves and
-restores for that page and deletes nothing; move the page's folder away to start a new list.
+saved, it is over 10 MB, or the limits would drop it at once (a limit of 1). A damaged `index.json`, or a
+missing one beside stored versions, stops saves and restores for that page and deletes nothing; move the page's folder
+away to start a new list.
 
 What versions do not cover: images, styles and scripts beside the page are not versioned. A version renders with the
 page's current assets. Text a script builds at runtime is not in the text diff; the HTML diff shows its source. Saves

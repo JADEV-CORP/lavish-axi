@@ -72,6 +72,8 @@ export function parseVersionId(value) {
   return Number(text);
 }
 
+const OBJECT_FILE = /^([0-9a-f]{64})\.html\.gz$/;
+
 function isValidHash(hash) {
   return typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash);
 }
@@ -178,13 +180,21 @@ export class VersionStore {
   }
 
   // A damaged list stops here, before a save could take it for an empty one and delete the objects.
+  // A missing list is an empty one only without objects beside it. The folder is read first: a first
+  // save writes its list before its first object, so an object seen here had a list by then.
   async readIndex(key) {
+    const dir = this.dirFor(key);
+    const names = await readdir(dir).catch((error) => {
+      if (error?.code === "ENOENT") return [];
+      throw error;
+    });
     let index = null;
     try {
-      index = normalizeIndex(JSON.parse(await readFile(path.join(this.dirFor(key), "index.json"), "utf8")));
+      index = normalizeIndex(JSON.parse(await readFile(path.join(dir, "index.json"), "utf8")));
     } catch (error) {
-      if (error?.code === "ENOENT") return { format: VERSION_INDEX_FORMAT, next_id: 1, versions: [] };
-      if (!(error instanceof SyntaxError)) throw error;
+      if (error?.code === "ENOENT" && !names.some((name) => OBJECT_FILE.test(name)))
+        return { format: VERSION_INDEX_FORMAT, next_id: 1, versions: [] };
+      if (error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
     }
     if (index) return index;
     throw versionStoreError(
@@ -234,7 +244,15 @@ export class VersionStore {
     const dir = this.dirFor(key);
     const temp = path.join(dir, `index.json.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
     await writeFile(temp, `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
-    await rename(temp, path.join(dir, "index.json"));
+    // Windows refuses the rename while another reader has the list open, which lasts milliseconds.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await rename(temp, path.join(dir, "index.json"));
+      } catch (error) {
+        if (attempt === 50 || !["EPERM", "EACCES", "EBUSY"].includes(error?.code)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
   }
 
   // Creates `versions/` and the page's folder, never the state directory above them: a save that
@@ -307,6 +325,7 @@ export class VersionStore {
       return { recorded: false, reason: "too-large", version: newest, hash, count: index.versions.length };
     }
     const dir = await this.#ensureDir(key);
+    if (!newest) await this.#writeIndex(key, index);
     let previousText = null;
     if (newest) {
       try {
@@ -361,7 +380,7 @@ export class VersionStore {
     await Promise.all(
       names.map(async (name) => {
         const file = path.join(dir, name);
-        const object = /^([0-9a-f]{64})\.html\.gz$/.exec(name);
+        const object = OBJECT_FILE.exec(name);
         if (object) {
           if (!live.has(object[1])) await rm(file, { force: true }).catch(() => {});
           return;
