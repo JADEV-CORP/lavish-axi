@@ -21,7 +21,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
-import { summarizeVersionChange } from "./version-diff.js";
+import { formatBytes, summarizeVersionChange } from "./version-diff.js";
 
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -72,6 +72,8 @@ export function parseVersionId(value) {
   return Number(text);
 }
 
+const OBJECT_FILE = /^([0-9a-f]{64})\.html\.gz$/;
+
 function isValidHash(hash) {
   return typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash);
 }
@@ -102,13 +104,16 @@ export function planVersionPrune(versions, stored, { maxVersions, maxPageBytes }
   return { kept, dropHashes };
 }
 
+// Null when the list, or any entry in it, cannot be read: an entry left out here would lose its
+// stored object at the next save.
 function normalizeIndex(raw) {
+  if (!Array.isArray(raw?.versions)) return null;
   const versions = [];
   const seenIds = new Set();
-  for (const entry of Array.isArray(raw?.versions) ? raw.versions : []) {
-    if (!entry || typeof entry !== "object") continue;
+  for (const entry of raw.versions) {
+    if (!entry || typeof entry !== "object") return null;
     const id = Number(entry.id);
-    if (!Number.isSafeInteger(id) || id < 1 || seenIds.has(id) || !isValidHash(entry.hash)) continue;
+    if (!Number.isSafeInteger(id) || id < 1 || seenIds.has(id) || !isValidHash(entry.hash)) return null;
     seenIds.add(id);
     versions.push({
       id,
@@ -125,6 +130,14 @@ function normalizeIndex(raw) {
   const lastId = versions.length ? versions[versions.length - 1].id : 0;
   const nextId = Number.isSafeInteger(raw?.next_id) && raw.next_id > lastId ? raw.next_id : lastId + 1;
   return { format: VERSION_INDEX_FORMAT, next_id: nextId, versions };
+}
+
+/**
+ * An error the routes answer with its status.
+ * @returns {Error & { statusCode: number, code: string }}
+ */
+function versionStoreError(code, message) {
+  return Object.assign(new Error(message), { code, statusCode: 409 });
 }
 
 export class VersionStore {
@@ -166,20 +179,81 @@ export class VersionStore {
     return run;
   }
 
+  // A damaged list stops here, before a save could take it for an empty one and delete the objects.
+  // Without objects beside it there is nothing to lose, and the list counts as empty. The folder is
+  // read first: a first save creates its list before its first object, so an object seen here had a
+  // list by then.
   async readIndex(key) {
-    try {
-      return normalizeIndex(JSON.parse(await readFile(path.join(this.dirFor(key), "index.json"), "utf8")));
-    } catch (error) {
-      if (error && (error.code === "ENOENT" || error instanceof SyntaxError)) return normalizeIndex(null);
+    const dir = this.dirFor(key);
+    const names = await readdir(dir).catch((error) => {
+      if (error?.code === "ENOENT") return [];
       throw error;
+    });
+    let index = null;
+    try {
+      index = normalizeIndex(JSON.parse(await readFile(path.join(dir, "index.json"), "utf8")));
+    } catch (error) {
+      if (error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
     }
+    if (index) return index;
+    if (!names.some((name) => OBJECT_FILE.test(name)))
+      return { format: VERSION_INDEX_FORMAT, next_id: 1, versions: [] };
+    throw versionStoreError(
+      "VERSIONS_DAMAGED",
+      `The version list of this page is damaged, so no version is saved or restored. Its stored versions are kept in versions/${key} in the state directory. Move that folder away to start a new list.`,
+    );
+  }
+
+  /**
+   * Throws when restoring `target` over `bytes`, what the page holds now, would lose `bytes`. It
+   * writes nothing: saving first and refusing after could push `target` itself out of a short list.
+   * The caller holds the page's lock.
+   * @param {string} key
+   * @param {Buffer} bytes
+   * @param {{ hash: string }} target the version to restore
+   */
+  async checkRestore(key, bytes, target) {
+    const hash = contentHash(bytes);
+    if (hash === target.hash) return;
+    const { versions } = await this.readIndex(key);
+    const saved = versions.some((version) => version.hash === hash);
+    let reason = null;
+    if (!this.enabled) {
+      if (!saved) reason = "saving versions is off (LAVISH_AXI_VERSIONS=0)";
+    } else {
+      const stored = new Map(versions.map((version) => [version.hash, version.stored]));
+      const next = versions.map((version) => ({ hash: version.hash }));
+      if (next.at(-1)?.hash !== hash) {
+        if (bytes.length > this.limits.maxVersionBytes)
+          reason = `it is over ${formatBytes(this.limits.maxVersionBytes)}, the most a version can hold`;
+        else if (!saved) stored.set(hash, (await gzipAsync(bytes, { level: 6 })).length);
+        next.push({ hash });
+      }
+      next.push({ hash: target.hash });
+      const { kept } = planVersionPrune(next, stored, this.limits);
+      if (!reason && !kept.some((version) => version.hash === hash))
+        reason = "the version limit (LAVISH_AXI_VERSIONS_MAX or LAVISH_AXI_VERSIONS_MAX_MB) would drop it at once";
+    }
+    if (!reason) return;
+    throw versionStoreError(
+      "RESTORE_UNSAVED",
+      `The page was not changed: what it holds now cannot be kept as a version, because ${reason}. Copy the page file first if you want this restore.`,
+    );
   }
 
   async #writeIndex(key, index) {
     const dir = this.dirFor(key);
     const temp = path.join(dir, `index.json.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
     await writeFile(temp, `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
-    await rename(temp, path.join(dir, "index.json"));
+    // Windows refuses the rename while another reader has the list open, which lasts milliseconds.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await rename(temp, path.join(dir, "index.json"));
+      } catch (error) {
+        if (attempt === 50 || !["EPERM", "EACCES", "EBUSY"].includes(error?.code)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
   }
 
   // Creates `versions/` and the page's folder, never the state directory above them: a save that
@@ -241,7 +315,15 @@ export class VersionStore {
   async recordUnlocked(key, bytes, { source = "save", restoredFrom, now = new Date() } = {}) {
     const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(String(bytes ?? ""), "utf8");
     const hash = contentHash(buffer);
-    const index = await this.readIndex(key);
+    let index = await this.readIndex(key);
+    if (this.enabled && !index.versions.length && buffer.length <= this.limits.maxVersionBytes) {
+      // Another process may have saved since that read: its list stays, and this save goes on from it.
+      const file = path.join(await this.#ensureDir(key), "index.json");
+      await writeFile(file, JSON.stringify(index), { flag: "wx", mode: 0o600 }).catch((error) => {
+        if (error?.code !== "EEXIST") throw error;
+      });
+      index = await this.readIndex(key);
+    }
     const newest = index.versions[index.versions.length - 1] || null;
     if (!this.enabled)
       return { recorded: false, reason: "disabled", version: newest, hash, count: index.versions.length };
@@ -306,7 +388,7 @@ export class VersionStore {
     await Promise.all(
       names.map(async (name) => {
         const file = path.join(dir, name);
-        const object = /^([0-9a-f]{64})\.html\.gz$/.exec(name);
+        const object = OBJECT_FILE.exec(name);
         if (object) {
           if (!live.has(object[1])) await rm(file, { force: true }).catch(() => {});
           return;

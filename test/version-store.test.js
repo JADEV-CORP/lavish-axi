@@ -1,5 +1,6 @@
 // Portions copyright (c) 2026 JADEV-CORP. MIT License, see LICENSE.
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -156,15 +157,76 @@ test("a damaged object is refused rather than restored", async () => {
   });
 });
 
-test("a corrupt index starts a fresh list instead of failing", async () => {
+test("a damaged index stops the next save and keeps every stored version", async () => {
   await withStore({}, async (store) => {
-    await store.record(KEY, page("a"));
-    await writeFile(path.join(store.dirFor(KEY), "index.json"), "{not json");
-    const result = await store.record(KEY, page("b"));
-    assert.equal(result.recorded, true);
-    assert.equal(result.version.id, 1);
-    assert.equal(result.version.summary.kind, "first");
+    for (const text of ["a", "b", "c"]) await store.record(KEY, page(text));
+    const dir = store.dirFor(KEY);
+    const index = path.join(dir, "index.json");
+    const whole = await readFile(index, "utf8");
+    const files = await readdir(dir);
+    const badEntry = JSON.parse(whole);
+    badEntry.versions[0].hash = "?";
+    for (const damaged of [whole.slice(0, 80), "", "null", "{}", JSON.stringify(badEntry)]) {
+      await writeFile(index, damaged);
+      await assert.rejects(() => store.record(KEY, page("d")), { code: "VERSIONS_DAMAGED" }, damaged);
+      await assert.rejects(() => store.list(KEY), /version list of this page is damaged/);
+      assert.deepEqual(await readdir(dir), files);
+      assert.equal(await readFile(index, "utf8"), damaged, "the damaged list is left for repair");
+    }
+    await writeFile(index, whole);
+    assert.equal((await store.record(KEY, page("d"))).version.id, 4, "a repaired list carries on");
   });
+});
+
+test("a missing index beside stored versions counts as damaged, never as an empty list", async () => {
+  await withStore({}, async (store) => {
+    assert.deepEqual(await store.list(KEY), [], "a page that never had versions has an empty list");
+    for (const text of ["a", "b", "c"]) await store.record(KEY, page(text));
+    const dir = store.dirFor(KEY);
+    await rm(path.join(dir, "index.json"));
+    const objects = await readdir(dir);
+    assert.equal(objects.length, 3);
+    await assert.rejects(() => store.record(KEY, page("d")), { code: "VERSIONS_DAMAGED" });
+    await assert.rejects(() => store.list(KEY), { code: "VERSIONS_DAMAGED" });
+    assert.deepEqual(await readdir(dir), objects, "every stored version stays");
+
+    await rm(dir, { recursive: true });
+    assert.equal((await store.record(KEY, page("d"))).version.id, 1, "moving the folder away starts a new list");
+  });
+});
+
+test("the list stays readable while the first version is being saved", async () => {
+  await withStore({}, async (store) => {
+    const bytes = Buffer.concat([page("big"), crypto.randomBytes(2 * 1024 * 1024)]);
+    let saving = true;
+    const save = store.record(KEY, bytes).finally(() => (saving = false));
+    while (saving) assert.ok((await store.list(KEY)).length <= 1);
+    assert.equal((await save).version.id, 1);
+  });
+});
+
+test("a first save keeps the version another process saved after this one read no list", async () => {
+  for (const [text, count] of [
+    ["b", 2],
+    ["a", 1],
+  ]) {
+    await withStore({}, async (other) => {
+      const store = new VersionStore(other.root);
+      const readIndex = store.readIndex.bind(store);
+      let first = true;
+      store.readIndex = async (key) => {
+        const index = await readIndex(key);
+        if (first) {
+          first = false;
+          await other.record(KEY, page("a"));
+        }
+        return index;
+      };
+      await store.record(KEY, page(text));
+      assert.equal((await other.list(KEY)).length, count, `saving "${text}" after "a"`);
+      assert.deepEqual((await other.read(KEY, 1)).bytes, page("a"), "the other process's version is still there");
+    });
+  }
 });
 
 test("concurrent records for one page keep every distinct save", async () => {
