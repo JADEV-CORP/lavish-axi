@@ -1,6 +1,8 @@
 // Portions copyright (c) 2026 JADEV-CORP. MIT License, see LICENSE.
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -218,7 +220,7 @@ test("a first save keeps the version another process saved after this one read n
         const index = await readIndex(key);
         if (first) {
           first = false;
-          await other.record(KEY, page("a"));
+          await other.recordUnlocked(KEY, page("a")); // an older server does not know the lock
         }
         return index;
       };
@@ -227,6 +229,152 @@ test("a first save keeps the version another process saved after this one read n
       assert.deepEqual((await other.read(KEY, 1)).bytes, page("a"), "the other process's version is still there");
     });
   }
+});
+
+// Saves "<name> <i>" as a version of page i, at the same moment as the other process.
+const SAVER = `
+  const [url, root, name, pages] = process.argv.slice(1);
+  const { VersionStore } = await import(url);
+  const store = new VersionStore(root);
+  process.send("ready");
+  const start = await new Promise((resolve) => process.once("message", resolve));
+  for (let i = 0; i < pages; i++) {
+    while (Date.now() < start + i * 100);
+    await store.record(String(i).padStart(16, "0"), Buffer.from(name + " " + i));
+  }
+  process.disconnect();
+`;
+
+test("two processes that save one page at the same moment keep both versions", async () => {
+  await withStore({}, async (store) => {
+    const pages = 8;
+    const url = new URL("../src/version-store.js", import.meta.url).href;
+    const savers = ["a", "b"].map((name) =>
+      spawn(process.execPath, ["--input-type=module", "-e", SAVER, url, store.root, name, String(pages)], {
+        stdio: ["ignore", "inherit", "inherit", "ipc"],
+      }),
+    );
+    await Promise.all(savers.map((saver) => once(saver, "message")));
+    const ended = savers.map((saver) => once(saver, "exit"));
+    const start = Date.now() + 100;
+    for (const saver of savers) saver.send(start);
+    assert.deepEqual(await Promise.all(ended), [
+      [0, null],
+      [0, null],
+    ]);
+    for (let i = 0; i < pages; i++) {
+      const key = String(i).padStart(16, "0");
+      const texts = [];
+      for (const { id } of await store.list(key)) texts.push((await store.read(key, id)).bytes.toString());
+      assert.deepEqual(texts.sort(), [`a ${i}`, `b ${i}`]);
+    }
+    assert.deepEqual(
+      (await readdir(store.root)).filter((name) => name.endsWith(".lock")),
+      [],
+      "no lock stays",
+    );
+  });
+});
+
+test("a lock left by a crash goes with the next save", async () => {
+  const gone = spawnSync(process.execPath, ["-e", "0"]).pid;
+  // The last one is cut off before it names a process, so it goes after `lockStaleMs`.
+  /** @type {[string, { lockStaleMs: number }][]} */
+  const cases = [
+    [`${gone} crashed`, { lockStaleMs: 60_000 }],
+    [`${process.pid} an earlier process with our pid`, { lockStaleMs: 60_000 }],
+    ["", { lockStaleMs: 60 }],
+  ];
+  for (const [left, limits] of cases) {
+    await withStore(limits, async (store) => {
+      await store.record(KEY, page("one"));
+      const lock = `${store.dirFor(KEY)}.lock`;
+      await writeFile(lock, left);
+      assert.equal((await store.record(KEY, page("two"))).version.id, 2);
+      await assert.rejects(() => stat(lock), { code: "ENOENT" });
+    });
+  }
+});
+
+// Holds the lock of a page until it is killed.
+const HOLDER = `
+  const [url, root, key] = process.argv.slice(1);
+  const { VersionStore } = await import(url);
+  setInterval(() => {}, 1000);
+  await new VersionStore(root).withLock(key, () => new Promise(() => process.send("held")));
+`;
+
+test("a slow save keeps its lock for as long as its process lives", async () => {
+  await withStore({ lockStaleMs: 50 }, async (store) => {
+    await store.record(KEY, page("one"));
+    const url = new URL("../src/version-store.js", import.meta.url).href;
+    const holder = spawn(process.execPath, ["--input-type=module", "-e", HOLDER, url, store.root, KEY], {
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
+    });
+    try {
+      await once(holder, "message");
+      let saved = false;
+      const save = store.record(KEY, page("two")).finally(() => (saved = true));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(saved, false, "the save waits for the other process");
+      const impatient = new VersionStore(store.root, { lockWaitMs: 50 });
+      await assert.rejects(() => impatient.record(KEY, page("three")), { code: "VERSIONS_BUSY" });
+      holder.kill("SIGKILL");
+      assert.equal((await save).version.id, 2);
+    } finally {
+      holder.kill("SIGKILL");
+    }
+
+    // The same between two stores of one process.
+    const other = new VersionStore(store.root, { lockStaleMs: 50 });
+    let done = false;
+    let slow;
+    await new Promise((holds) => {
+      slow = store.withLock(KEY, async () => {
+        holds(undefined);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        done = true;
+      });
+    });
+    await other.withLock(KEY, async () => assert.equal(done, true));
+    await slow;
+  });
+});
+
+test("a save whose lock was taken leaves the list to the other process", async () => {
+  await withStore({}, async (store) => {
+    await store.record(KEY, page("one"));
+    const lock = `${store.dirFor(KEY)}.lock`;
+    await assert.rejects(
+      () =>
+        store.withLock(KEY, async () => {
+          await writeFile(lock, "another holder");
+          return store.recordUnlocked(KEY, page("two"));
+        }),
+      { code: "VERSIONS_BUSY" },
+    );
+    assert.equal((await store.list(KEY)).length, 1);
+    assert.equal(await readFile(lock, "utf8"), "another holder", "the other lock stays");
+  });
+});
+
+test("a restore repairs a damaged stored copy of the page as it is now", async () => {
+  await withStore({}, async (store, dir) => {
+    for (const text of ["one", "two"]) await store.record(KEY, page(text));
+    const target = await store.get(KEY, 1);
+    const copy = path.join(store.dirFor(KEY), `${contentHash(page("two"))}.html.gz`);
+    const off = new VersionStore(versionsRoot(dir), { enabled: false });
+    for (const damage of [() => writeFile(copy, "damaged"), () => rm(copy)]) {
+      await damage();
+      await assert.rejects(() => off.checkRestore(KEY, page("two"), target), { code: "RESTORE_UNSAVED" });
+      await store.checkRestore(KEY, page("two"), target);
+      assert.deepEqual((await store.read(KEY, 2)).bytes, page("two"));
+    }
+    await writeFile(copy, "damaged");
+    await store.record(KEY, page("three"));
+    await store.record(KEY, page("two"));
+    assert.deepEqual((await store.read(KEY, 4)).bytes, page("two"), "a save of the same content repairs it too");
+  });
 });
 
 test("concurrent records for one page keep every distinct save", async () => {

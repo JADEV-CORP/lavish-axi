@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { createServer, get as httpGet } from "node:http";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
@@ -113,6 +113,7 @@ import {
   isValidGalleryKey,
 } from "./gallery.js";
 import { AsyncMutex } from "./async-mutex.js";
+import { replacePage } from "./atomic-write.js";
 import { readPolicy, SHARE_DISABLED_MESSAGE } from "./policy.js";
 import { generateSharePassword } from "./share-password.js";
 import {
@@ -1994,7 +1995,7 @@ export async function serve({
         await versionStore.checkRestore(session.key, current, found.version);
         await versionStore.recordUnlocked(session.key, current, { source: "save" });
         reviewerRestores.set(session.key, found.version.hash);
-        await writeFile(session.file, found.bytes);
+        await replacePage(session.file, found.bytes);
         return versionStore.recordUnlocked(session.key, found.bytes, { source: "restore", restoredFrom: id });
       });
       if (!outcome) {

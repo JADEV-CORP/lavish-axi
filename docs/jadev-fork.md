@@ -290,13 +290,17 @@ Storage lives in the state directory, one folder per page key:
 - `versions/<key>/<sha256>.html.gz` holds each distinct content once, gzipped. Going back to earlier content adds a
   version and no bytes. A read checks the sha256 and refuses a damaged object.
 - Folders are `0700`, files `0600`. `index.json` is replaced by write and rename, so a crash leaves the old list.
+- `versions/<key>.lock` exists while the server or the CLI saves or restores that page, so two of them never overwrite
+  each other's version. It names the process that holds it, and goes with the next save when that process is gone.
+- A restore replaces the page in one step too, so a crash leaves the old page. The page keeps its permissions.
 
 Limits: 50 versions per page (`LAVISH_AXI_VERSIONS_MAX`), 25 MB of stored objects per page
 (`LAVISH_AXI_VERSIONS_MAX_MB`), and no version for a save over 10 MB. The oldest go first; the newest always stays.
 `LAVISH_AXI_VERSIONS=0` stops recording; stored versions still list and show.
 
 A restore refuses, and changes nothing, when what the page holds now cannot be kept: recording is off and it was never
-saved, it is over 10 MB, or the limits would drop it at once (a limit of 1). A damaged `index.json`, or a
+saved, it is over 10 MB, or the limits would drop it at once (a limit of 1). When its stored copy is damaged, the
+restore writes that copy again first. A damaged `index.json`, or a
 missing one beside stored versions, stops saves and restores for that page and deletes nothing; move the page's folder
 away to start a new list.
 

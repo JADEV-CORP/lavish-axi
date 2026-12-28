@@ -45,11 +45,17 @@ async function lavish(args, stateDir, env = {}, { fails = false, code = 1 } = {}
 
 async function workspace(t) {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "lavish-cli-policy-")));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  // A server closes before its folder goes: closing waits for its last writes.
+  /** @type {{ close?: () => unknown }[]} */
+  const servers = [];
+  t.after(async () => {
+    for (const server of servers) await server.close?.();
+    await rm(dir, { recursive: true, force: true });
+  });
   const stateDir = path.join(dir, "state");
   const file = path.join(dir, "plan.html");
   await writeFile(file, PAGE);
-  return { dir, stateDir, file };
+  return { dir, stateDir, file, servers };
 }
 
 // A stand-in for ht-ml.app that only counts what reaches it.
@@ -187,7 +193,7 @@ test("a policy file with a UTF-8 BOM is read through lavish policy", async (t) =
 });
 
 test("the review window cannot share when sharing is off, and the chrome drops the entry", async (t) => {
-  const { stateDir, file } = await workspace(t);
+  const { stateDir, file, servers } = await workspace(t);
   const host = await startCountingHost(t);
   await mkdir(stateDir, { recursive: true });
   const server = await withEnv({ LAVISH_AXI_HTML_APP_API_URL: host.url }, () =>
@@ -199,7 +205,7 @@ test("the review window cannot share when sharing is off, and the chrome drops t
       idleTimeoutMs: null,
     }),
   );
-  t.after(() => server.close?.());
+  servers.push(server);
   const base = `http://127.0.0.1:${server.port}`;
   const opened = await fetch(`${base}/api/sessions`, {
     method: "POST",

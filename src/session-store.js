@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -14,6 +14,7 @@ import {
   queueLayoutWarnings as queueWarningRecords,
   serializeLayoutWarnings,
 } from "./layout-warnings.js";
+import { replaceFile } from "./atomic-write.js";
 import { AsyncMutex } from "./async-mutex.js";
 import {
   boundStoredChat,
@@ -940,7 +941,7 @@ export class SessionStore {
   }
 
   async writeState(state) {
-    await writeFile(this.file, `${JSON.stringify(state, null, 2)}\n`);
+    await replaceFile(this.file, `${JSON.stringify(state, null, 2)}\n`);
   }
 }
 

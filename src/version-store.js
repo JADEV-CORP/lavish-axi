@@ -12,15 +12,16 @@
 // `maxPageBytes` of stored objects; the oldest entries go first, and the newest one always stays.
 // Assets next to the page are not versioned.
 //
-// The server and the CLI both write here. Within one process a per-page lock orders writes;
-// across processes, index.json is replaced atomically (write, then rename), and the newest
-// entry's hash decides whether a save is new, so two processes recording the same content agree.
+// The server and the CLI both write here, so a save or restore holds the page's lock: a queue within
+// one process and `<session key>.lock` across processes. index.json is replaced atomically, and the
+// newest entry's hash decides whether a save is new, so two processes recording the same content agree.
 import crypto from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
+import { replaceFile } from "./atomic-write.js";
 import { formatBytes, summarizeVersionChange } from "./version-diff.js";
 
 const gzipAsync = promisify(gzip);
@@ -70,6 +71,27 @@ export function parseVersionId(value) {
   const text = String(value ?? "").trim();
   if (!/^[1-9][0-9]{0,8}$/.test(text)) return null;
   return Number(text);
+}
+
+// What creating a lock file says when another process holds it; Windows also refuses for a moment
+// while the old one is being deleted.
+const LOCK_HELD = new Set(process.platform === "win32" ? ["EEXIST", "EPERM", "EACCES", "EBUSY"] : ["EEXIST"]);
+
+// The locks this process holds or asks for.
+const ownLocks = new Set();
+
+// Whether the process that wrote a lock still runs; null when the lock does not say. Our own pid on a lock
+// that is not ours comes from an earlier process: in a container each start can get the same pid.
+function isHolderAlive(lock) {
+  const pid = Number(/^(\d+) /.exec(lock ?? "")?.[1]);
+  if (!pid) return null;
+  if (pid === process.pid) return ownLocks.has(lock);
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== "ESRCH";
+  }
 }
 
 const OBJECT_FILE = /^([0-9a-f]{64})\.html\.gz$/;
@@ -143,13 +165,15 @@ function versionStoreError(code, message) {
 export class VersionStore {
   /**
    * @param {string} root the `versions` folder in the state directory
-   * @param {{ enabled?: boolean, maxVersions?: number, maxPageBytes?: number, maxVersionBytes?: number }} [limits]
+   * @param {{ enabled?: boolean, maxVersions?: number, maxPageBytes?: number, maxVersionBytes?: number, lockStaleMs?: number, lockWaitMs?: number }} [limits]
    */
   constructor(root, limits = {}) {
     this.root = root;
-    this.limits = { ...DEFAULT_VERSION_LIMITS, enabled: true, ...limits };
+    this.limits = { ...DEFAULT_VERSION_LIMITS, enabled: true, lockStaleMs: 10_000, lockWaitMs: 60_000, ...limits };
     /** @type {Map<string, Promise<unknown>>} */
     this.locks = new Map();
+    /** @type {Map<string, string>} what this store wrote in the lock file of each page it holds */
+    this.held = new Map();
   }
 
   get enabled() {
@@ -162,7 +186,7 @@ export class VersionStore {
   }
 
   /**
-   * Runs `operation` after every earlier one for the same page has finished.
+   * Runs `operation` after every earlier one for the same page has finished, in any process.
    * @template T
    * @param {string} key
    * @param {() => Promise<T>} operation
@@ -170,13 +194,78 @@ export class VersionStore {
    */
   withLock(key, operation) {
     const previous = this.locks.get(key) || Promise.resolve();
-    const run = previous.catch(() => {}).then(operation);
+    const run = previous
+      .catch(() => {})
+      .then(async () => {
+        const release = await this.#lockFile(key);
+        try {
+          return await operation();
+        } finally {
+          await release();
+        }
+      });
     const tail = run.catch(() => {});
     this.locks.set(key, tail);
     tail.then(() => {
       if (this.locks.get(key) === tail) this.locks.delete(key);
     });
     return run;
+  }
+
+  // Takes the page's lock file and returns its release. A lock goes when the process that wrote it is gone,
+  // or after `lockStaleMs` when it does not name one. A live holder keeps it, however long a save takes;
+  // after `lockWaitMs` this operation gives up instead. When no lock can be made the operation runs
+  // without one: it fails by itself if the folder cannot be written.
+  async #lockFile(key) {
+    const unlocked = async () => {};
+    if (!this.enabled) return unlocked;
+    const file = `${this.dirFor(key)}.lock`;
+    const token = `${process.pid} ${crypto.randomUUID()}`;
+    ownLocks.add(token);
+    await mkdir(this.root, { mode: 0o700 }).catch(() => {});
+    let taken = false;
+    let holder;
+    let since = Date.now();
+    try {
+      for (;;) {
+        try {
+          await writeFile(file, token, { flag: "wx", mode: 0o600 });
+          taken = true;
+          this.held.set(key, token);
+          return async () => {
+            if (await this.#holdsLock(key)) await rm(file, { force: true }).catch(() => {});
+            this.held.delete(key);
+            ownLocks.delete(token);
+          };
+        } catch (error) {
+          if (!LOCK_HELD.has(error?.code)) return unlocked;
+        }
+        const current = await readFile(file, "utf8").catch(() => null);
+        if (current !== holder) {
+          holder = current;
+          since = Date.now();
+        }
+        const alive = isHolderAlive(current);
+        const waited = Date.now() - since;
+        if (alive && waited >= this.limits.lockWaitMs) {
+          throw versionStoreError(
+            "VERSIONS_BUSY",
+            `Process ${parseInt(current, 10)} is still saving this page. If it is not Lavish, delete ${file}.`,
+          );
+        }
+        if (alive === false || (alive === null && waited >= this.limits.lockStaleMs)) {
+          if (current === null) return unlocked;
+          await rm(file, { force: true }).catch(() => {});
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    } finally {
+      if (!taken) ownLocks.delete(token);
+    }
+  }
+
+  async #holdsLock(key) {
+    return (await readFile(`${this.dirFor(key)}.lock`, "utf8").catch(() => "")) === this.held.get(key);
   }
 
   // A damaged list stops here, before a save could take it for an empty one and delete the objects.
@@ -205,8 +294,9 @@ export class VersionStore {
   }
 
   /**
-   * Throws when restoring `target` over `bytes`, what the page holds now, would lose `bytes`. It
-   * writes nothing: saving first and refusing after could push `target` itself out of a short list.
+   * Throws when restoring `target` over `bytes`, what the page holds now, would lose `bytes`. It adds
+   * no version: saving first and refusing after could push `target` itself out of a short list. A
+   * damaged stored copy of `bytes` is written again.
    * The caller holds the page's lock.
    * @param {string} key
    * @param {Buffer} bytes
@@ -216,7 +306,7 @@ export class VersionStore {
     const hash = contentHash(bytes);
     if (hash === target.hash) return;
     const { versions } = await this.readIndex(key);
-    const saved = versions.some((version) => version.hash === hash);
+    const saved = versions.some((version) => version.hash === hash) && (await this.#isIntact(key, hash));
     let reason = null;
     if (!this.enabled) {
       if (!saved) reason = "saving versions is off (LAVISH_AXI_VERSIONS=0)";
@@ -234,7 +324,10 @@ export class VersionStore {
       if (!reason && !kept.some((version) => version.hash === hash))
         reason = "the version limit (LAVISH_AXI_VERSIONS_MAX or LAVISH_AXI_VERSIONS_MAX_MB) would drop it at once";
     }
-    if (!reason) return;
+    if (!reason) {
+      if (!saved && versions.some((version) => version.hash === hash)) await this.#storeObject(key, hash, bytes);
+      return;
+    }
     throw versionStoreError(
       "RESTORE_UNSAVED",
       `The page was not changed: what it holds now cannot be kept as a version, because ${reason}. Copy the page file first if you want this restore.`,
@@ -242,18 +335,11 @@ export class VersionStore {
   }
 
   async #writeIndex(key, index) {
-    const dir = this.dirFor(key);
-    const temp = path.join(dir, `index.json.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
-    await writeFile(temp, `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
-    // Windows refuses the rename while another reader has the list open, which lasts milliseconds.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await rename(temp, path.join(dir, "index.json"));
-      } catch (error) {
-        if (attempt === 50 || !["EPERM", "EACCES", "EBUSY"].includes(error?.code)) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
+    // Someone deleted or took the lock: the list may have changed since it was read, so it stays.
+    if (this.held.has(key) && !(await this.#holdsLock(key))) {
+      throw versionStoreError("VERSIONS_BUSY", "Another process saved this page at the same time. Save it again.");
     }
+    await replaceFile(path.join(this.dirFor(key), "index.json"), `${JSON.stringify(index, null, 2)}\n`);
   }
 
   // Creates `versions/` and the page's folder, never the state directory above them: a save that
@@ -286,6 +372,22 @@ export class VersionStore {
     const bytes = await gunzipAsync(compressed);
     if (contentHash(bytes) !== hash) throw Object.assign(new Error("version data is damaged"), { code: "EDAMAGED" });
     return bytes;
+  }
+
+  async #isIntact(key, hash) {
+    return this.#readObject(key, hash).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  // Keeps `bytes` as the object of their `hash` and returns its size. A damaged object is replaced.
+  async #storeObject(key, hash, bytes) {
+    const file = path.join(this.dirFor(key), `${hash}.html.gz`);
+    if (await this.#isIntact(key, hash)) return (await stat(file)).size;
+    const compressed = await gzipAsync(bytes, { level: 6 });
+    await replaceFile(file, compressed);
+    return compressed.length;
   }
 
   /** The exact bytes of one version, or null when the page has no such version. */
@@ -333,7 +435,7 @@ export class VersionStore {
     if (buffer.length > this.limits.maxVersionBytes) {
       return { recorded: false, reason: "too-large", version: newest, hash, count: index.versions.length };
     }
-    const dir = await this.#ensureDir(key);
+    await this.#ensureDir(key);
     let previousText = null;
     if (newest) {
       try {
@@ -343,17 +445,7 @@ export class VersionStore {
         previousText = null;
       }
     }
-    const objectFile = path.join(dir, `${hash}.html.gz`);
-    let storedBytes;
-    try {
-      storedBytes = (await stat(objectFile)).size;
-    } catch {
-      const compressed = await gzipAsync(buffer, { level: 6 });
-      const temp = `${objectFile}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-      await writeFile(temp, compressed, { mode: 0o600 });
-      await rename(temp, objectFile);
-      storedBytes = compressed.length;
-    }
+    const storedBytes = await this.#storeObject(key, hash, buffer);
     const summary = summarizeVersionChange(newest ? previousText : null, buffer.toString("utf8"));
     if (newest && previousText === null) summary.kind = "unknown";
     const version = {
