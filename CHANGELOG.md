@@ -9,6 +9,8 @@
 ### Fixed
 
 - **Versions keep the page and its history.** A restore refuses, and changes nothing, when what the page holds now cannot be saved first: saving is off, the page is over 10 MB, or the limit is 1 version. A damaged or missing version list no longer makes the next save delete the stored versions.
+- **Two saves at once.** When the server and the CLI save a page at the same moment, both versions stay. A restore also repairs a damaged stored copy of the current page before it overwrites that page.
+- **Session state survives a crash.** `state.json` is replaced in one step, so a crash or a reader never finds half a file. It is now readable by its owner only.
 
 ## 1.2.2 (2026-12-11)
 
