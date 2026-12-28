@@ -129,6 +129,10 @@ test("the CLI replaces the page in one step, and a link to it stays a link", asy
 test("the server replaces the page in one step, and the open review reloads", { timeout: 30_000 }, async (t) => {
   const f = await fixture(t);
   await writeFile(f.file, page("two"));
+  // Linked before the server watches the page: on Linux the watcher stops following a page that is linked and
+  // replaced within 5 ms.
+  const old = path.join(f.dir, "old.html");
+  await link(f.file, old);
   const server = await serve({
     port: 0,
     host: "127.0.0.1",
@@ -152,8 +156,6 @@ test("the server replaces the page in one step, and the open review reloads", { 
       socket.on("message", (message) => JSON.parse(String(message)).type === "reload" && resolve(true));
     });
     await once(socket, "open");
-    const old = path.join(f.dir, "old.html");
-    await link(f.file, old);
     assert.equal((await post(`/api/${f.key}/versions/1/restore`, {})).status, 200);
     assert.equal(await readFile(f.file, "utf8"), page("one"));
     assert.equal(await readFile(old, "utf8"), page("two"), "the old page was never written to");
