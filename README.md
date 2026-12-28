@@ -93,7 +93,8 @@ Pages, answers, notes, stored page data and versions stay on your machine, in `~
 ## More
 
 - [docs/jadev-fork.md](docs/jadev-fork.md): what this build changes, versions, releases, and how it follows upstream.
-- [docs/upstream-readme.md](docs/upstream-readme.md): the full guide (annotation, whiteboards, CLI reference, sharing).
+- [docs/reference.md](docs/reference.md): upstream's full guide (annotation, whiteboards, CLI reference, sharing). It names the command `lavish-axi`, which still works here.
+- [docs/install.md](docs/install.md): upstream's other ways to install (skill, session hook, Agent Plugin).
 - [CHANGELOG.md](CHANGELOG.md): what changed in each version.
 
 From source:
