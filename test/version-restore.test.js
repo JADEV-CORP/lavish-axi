@@ -2,11 +2,14 @@
 // A restore overwrites the page file, so it must refuse when what the page holds now cannot be kept.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { link, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import WebSocket from "ws";
 
 import { serve } from "../src/server.js";
 import { canonicalFile, sessionKey } from "../src/session-store.js";
@@ -103,4 +106,63 @@ test("versions off still restores when what the page holds now is already saved"
   const { failed } = await cliRestore(f, { LAVISH_AXI_VERSIONS: "0" });
   assert.equal(failed, false);
   assert.equal(await readFile(f.file, "utf8"), page("one"));
+});
+
+// Writing into the page would change what a second name of the same file holds; replacing the page does not.
+test("the CLI replaces the page in one step, and a link to it stays a link", async (t) => {
+  const f = await fixture(t);
+  await writeFile(f.file, page("two"));
+  const old = path.join(f.dir, "old.html");
+  await link(f.file, old);
+  // A junction to the folder needs no rights on Windows, and a page reached through it is a linked page.
+  const linked = path.join(f.dir, "linked");
+  await mkdir(path.join(f.dir, "elsewhere"));
+  await symlink(f.dir, linked, "junction");
+  const { failed } = await cliRestore({ ...f, file: path.join(linked, "plan.html") }, {});
+  assert.equal(failed, false);
+  assert.equal(await readFile(f.file, "utf8"), page("one"));
+  assert.equal(await readFile(old, "utf8"), page("two"), "the old page was never written to");
+  assert.equal((await lstat(linked)).isSymbolicLink(), true);
+});
+
+test("the server replaces the page in one step, and the open review reloads", { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  await writeFile(f.file, page("two"));
+  const server = await serve({
+    port: 0,
+    host: "127.0.0.1",
+    hosts: ["127.0.0.1"],
+    stateFile: path.join(f.dir, "state.json"),
+    idleTimeoutMs: null,
+  });
+  let socket;
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    const post = (url, body) =>
+      fetch(base + url, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: base },
+        body: JSON.stringify(body),
+      });
+    assert.equal((await post("/api/sessions", { file: f.file })).status, 200);
+    assert.equal((await fetch(`${base}/api/${f.key}/versions`)).status, 200);
+    socket = new WebSocket(`ws://127.0.0.1:${server.port}/events/${f.key}`, { origin: base });
+    const reloaded = new Promise((resolve) => {
+      socket.on("message", (message) => JSON.parse(String(message)).type === "reload" && resolve(true));
+    });
+    await once(socket, "open");
+    const old = path.join(f.dir, "old.html");
+    await link(f.file, old);
+    assert.equal((await post(`/api/${f.key}/versions/1/restore`, {})).status, 200);
+    assert.equal(await readFile(f.file, "utf8"), page("one"));
+    assert.equal(await readFile(old, "utf8"), page("two"), "the old page was never written to");
+    assert.equal(await reloaded, true);
+    // The watcher follows the new file: a later save becomes a version.
+    await writeFile(f.file, page("three"));
+    while ((await f.store.list(f.key)).length < 4) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal((await f.store.read(f.key, 4)).bytes.toString(), page("three"));
+  } finally {
+    socket?.terminate();
+    await server.close();
+  }
 });

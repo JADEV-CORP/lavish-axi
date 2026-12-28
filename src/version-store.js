@@ -77,6 +77,23 @@ export function parseVersionId(value) {
 // while the old one is being deleted.
 const LOCK_HELD = new Set(process.platform === "win32" ? ["EEXIST", "EPERM", "EACCES", "EBUSY"] : ["EEXIST"]);
 
+// The locks this process holds or asks for.
+const ownLocks = new Set();
+
+// Whether the process that wrote a lock still runs; null when the lock does not say. Our own pid on a lock
+// that is not ours comes from an earlier process: in a container each start can get the same pid.
+function isHolderAlive(lock) {
+  const pid = Number(/^(\d+) /.exec(lock ?? "")?.[1]);
+  if (!pid) return null;
+  if (pid === process.pid) return ownLocks.has(lock);
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== "ESRCH";
+  }
+}
+
 const OBJECT_FILE = /^([0-9a-f]{64})\.html\.gz$/;
 
 function isValidHash(hash) {
@@ -148,13 +165,15 @@ function versionStoreError(code, message) {
 export class VersionStore {
   /**
    * @param {string} root the `versions` folder in the state directory
-   * @param {{ enabled?: boolean, maxVersions?: number, maxPageBytes?: number, maxVersionBytes?: number, lockStaleMs?: number }} [limits]
+   * @param {{ enabled?: boolean, maxVersions?: number, maxPageBytes?: number, maxVersionBytes?: number, lockStaleMs?: number, lockWaitMs?: number }} [limits]
    */
   constructor(root, limits = {}) {
     this.root = root;
-    this.limits = { ...DEFAULT_VERSION_LIMITS, enabled: true, lockStaleMs: 10_000, ...limits };
+    this.limits = { ...DEFAULT_VERSION_LIMITS, enabled: true, lockStaleMs: 10_000, lockWaitMs: 60_000, ...limits };
     /** @type {Map<string, Promise<unknown>>} */
     this.locks = new Map();
+    /** @type {Map<string, string>} what this store wrote in the lock file of each page it holds */
+    this.held = new Map();
   }
 
   get enabled() {
@@ -193,37 +212,60 @@ export class VersionStore {
     return run;
   }
 
-  // Takes the page's lock file and returns its release. A lock that keeps the same holder for
-  // `lockStaleMs` was left by a crash and goes. When no lock can be made the operation runs without
-  // one: it fails by itself if the folder cannot be written.
+  // Takes the page's lock file and returns its release. A lock goes when the process that wrote it is gone,
+  // or after `lockStaleMs` when it does not name one. A live holder keeps it, however long a save takes;
+  // after `lockWaitMs` this operation gives up instead. When no lock can be made the operation runs
+  // without one: it fails by itself if the folder cannot be written.
   async #lockFile(key) {
     const unlocked = async () => {};
     if (!this.enabled) return unlocked;
     const file = `${this.dirFor(key)}.lock`;
-    const token = crypto.randomUUID();
+    const token = `${process.pid} ${crypto.randomUUID()}`;
+    ownLocks.add(token);
     await mkdir(this.root, { mode: 0o700 }).catch(() => {});
+    let taken = false;
     let holder;
     let since = Date.now();
-    for (;;) {
-      try {
-        await writeFile(file, token, { flag: "wx", mode: 0o600 });
-        return async () => {
-          if ((await readFile(file, "utf8").catch(() => "")) === token) await rm(file, { force: true }).catch(() => {});
-        };
-      } catch (error) {
-        if (!LOCK_HELD.has(error?.code)) return unlocked;
+    try {
+      for (;;) {
+        try {
+          await writeFile(file, token, { flag: "wx", mode: 0o600 });
+          taken = true;
+          this.held.set(key, token);
+          return async () => {
+            if (await this.#holdsLock(key)) await rm(file, { force: true }).catch(() => {});
+            this.held.delete(key);
+            ownLocks.delete(token);
+          };
+        } catch (error) {
+          if (!LOCK_HELD.has(error?.code)) return unlocked;
+        }
+        const current = await readFile(file, "utf8").catch(() => null);
+        if (current !== holder) {
+          holder = current;
+          since = Date.now();
+        }
+        const alive = isHolderAlive(current);
+        const waited = Date.now() - since;
+        if (alive && waited >= this.limits.lockWaitMs) {
+          throw versionStoreError(
+            "VERSIONS_BUSY",
+            `Process ${parseInt(current, 10)} is still saving this page. If it is not Lavish, delete ${file}.`,
+          );
+        }
+        if (alive === false || (alive === null && waited >= this.limits.lockStaleMs)) {
+          if (current === null) return unlocked;
+          await rm(file, { force: true }).catch(() => {});
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      const current = await readFile(file, "utf8").catch(() => null);
-      if (current !== holder) {
-        holder = current;
-        since = Date.now();
-      } else if (Date.now() - since >= this.limits.lockStaleMs) {
-        if (current === null) return unlocked;
-        await rm(file, { force: true }).catch(() => {});
-        holder = undefined;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      if (!taken) ownLocks.delete(token);
     }
+  }
+
+  async #holdsLock(key) {
+    return (await readFile(`${this.dirFor(key)}.lock`, "utf8").catch(() => "")) === this.held.get(key);
   }
 
   // A damaged list stops here, before a save could take it for an empty one and delete the objects.
@@ -293,6 +335,10 @@ export class VersionStore {
   }
 
   async #writeIndex(key, index) {
+    // Someone deleted or took the lock: the list may have changed since it was read, so it stays.
+    if (this.held.has(key) && !(await this.#holdsLock(key))) {
+      throw versionStoreError("VERSIONS_BUSY", "Another process saved this page at the same time. Save it again.");
+    }
     await replaceFile(path.join(this.dirFor(key), "index.json"), `${JSON.stringify(index, null, 2)}\n`);
   }
 

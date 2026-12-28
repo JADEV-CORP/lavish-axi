@@ -291,7 +291,8 @@ Storage lives in the state directory, one folder per page key:
   version and no bytes. A read checks the sha256 and refuses a damaged object.
 - Folders are `0700`, files `0600`. `index.json` is replaced by write and rename, so a crash leaves the old list.
 - `versions/<key>.lock` exists while the server or the CLI saves or restores that page, so two of them never overwrite
-  each other's version. A lock left by a crash goes after 10 seconds.
+  each other's version. It names the process that holds it, and goes with the next save when that process is gone.
+- A restore replaces the page in one step too, so a crash leaves the old page. The page keeps its permissions.
 
 Limits: 50 versions per page (`LAVISH_AXI_VERSIONS_MAX`), 25 MB of stored objects per page
 (`LAVISH_AXI_VERSIONS_MAX_MB`), and no version for a save over 10 MB. The oldest go first; the newest always stays.

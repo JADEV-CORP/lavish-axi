@@ -73,6 +73,7 @@ import { canonicalFile, sessionKey, SessionStore } from "./session-store.js";
 import { policyFile, readPolicy, SHARE_DISABLED_MESSAGE, writePolicy } from "./policy.js";
 import { generateSharePassword } from "./share-password.js";
 import { formatByteDelta, formatBytes, versionSummaryText } from "./version-diff.js";
+import { replacePage } from "./atomic-write.js";
 import { parseVersionId, resolveVersionLimits, VersionStore, versionsRoot } from "./version-store.js";
 import { excalidrawLibrariesDir, loadExcalidrawLibraries } from "./whiteboard-library-store.js";
 
@@ -1144,7 +1145,7 @@ async function versionsCommand(args) {
       const current = await readFile(absolute);
       await store.checkRestore(key, current, found.version);
       await store.recordUnlocked(key, current, { source: "cli" });
-      await writeFile(absolute, found.bytes);
+      await replacePage(absolute, found.bytes);
       return store.recordUnlocked(key, found.bytes, { source: "restore", restoredFrom: id });
     });
     return {

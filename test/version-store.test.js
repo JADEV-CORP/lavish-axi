@@ -1,6 +1,6 @@
 // Portions copyright (c) 2026 JADEV-CORP. MIT License, see LICENSE.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -220,7 +220,7 @@ test("a first save keeps the version another process saved after this one read n
         const index = await readIndex(key);
         if (first) {
           first = false;
-          await other.record(KEY, page("a"));
+          await other.recordUnlocked(KEY, page("a")); // an older server does not know the lock
         }
         return index;
       };
@@ -276,13 +276,85 @@ test("two processes that save one page at the same moment keep both versions", a
   });
 });
 
-test("a lock left by a crash delays a save, then goes", async () => {
-  await withStore({ lockStaleMs: 60 }, async (store) => {
+test("a lock left by a crash goes with the next save", async () => {
+  const gone = spawnSync(process.execPath, ["-e", "0"]).pid;
+  // The last one is cut off before it names a process, so it goes after `lockStaleMs`.
+  /** @type {[string, { lockStaleMs: number }][]} */
+  const cases = [
+    [`${gone} crashed`, { lockStaleMs: 60_000 }],
+    [`${process.pid} an earlier process with our pid`, { lockStaleMs: 60_000 }],
+    ["", { lockStaleMs: 60 }],
+  ];
+  for (const [left, limits] of cases) {
+    await withStore(limits, async (store) => {
+      await store.record(KEY, page("one"));
+      const lock = `${store.dirFor(KEY)}.lock`;
+      await writeFile(lock, left);
+      assert.equal((await store.record(KEY, page("two"))).version.id, 2);
+      await assert.rejects(() => stat(lock), { code: "ENOENT" });
+    });
+  }
+});
+
+// Holds the lock of a page until it is killed.
+const HOLDER = `
+  const [url, root, key] = process.argv.slice(1);
+  const { VersionStore } = await import(url);
+  setInterval(() => {}, 1000);
+  await new VersionStore(root).withLock(key, () => new Promise(() => process.send("held")));
+`;
+
+test("a slow save keeps its lock for as long as its process lives", async () => {
+  await withStore({ lockStaleMs: 50 }, async (store) => {
+    await store.record(KEY, page("one"));
+    const url = new URL("../src/version-store.js", import.meta.url).href;
+    const holder = spawn(process.execPath, ["--input-type=module", "-e", HOLDER, url, store.root, KEY], {
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
+    });
+    try {
+      await once(holder, "message");
+      let saved = false;
+      const save = store.record(KEY, page("two")).finally(() => (saved = true));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(saved, false, "the save waits for the other process");
+      const impatient = new VersionStore(store.root, { lockWaitMs: 50 });
+      await assert.rejects(() => impatient.record(KEY, page("three")), { code: "VERSIONS_BUSY" });
+      holder.kill("SIGKILL");
+      assert.equal((await save).version.id, 2);
+    } finally {
+      holder.kill("SIGKILL");
+    }
+
+    // The same between two stores of one process.
+    const other = new VersionStore(store.root, { lockStaleMs: 50 });
+    let done = false;
+    let slow;
+    await new Promise((holds) => {
+      slow = store.withLock(KEY, async () => {
+        holds(undefined);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        done = true;
+      });
+    });
+    await other.withLock(KEY, async () => assert.equal(done, true));
+    await slow;
+  });
+});
+
+test("a save whose lock was taken leaves the list to the other process", async () => {
+  await withStore({}, async (store) => {
     await store.record(KEY, page("one"));
     const lock = `${store.dirFor(KEY)}.lock`;
-    await writeFile(lock, "crashed");
-    assert.equal((await store.record(KEY, page("two"))).version.id, 2);
-    await assert.rejects(() => stat(lock), { code: "ENOENT" });
+    await assert.rejects(
+      () =>
+        store.withLock(KEY, async () => {
+          await writeFile(lock, "another holder");
+          return store.recordUnlocked(KEY, page("two"));
+        }),
+      { code: "VERSIONS_BUSY" },
+    );
+    assert.equal((await store.list(KEY)).length, 1);
+    assert.equal(await readFile(lock, "utf8"), "another holder", "the other lock stays");
   });
 });
 
