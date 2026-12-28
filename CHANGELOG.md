@@ -6,6 +6,10 @@
 
 - **Faster commands.** Commands such as `lavish --version` and `lavish playbook` start about twice as fast: the CLI loads `express` only when it starts the server.
 
+### Fixed
+
+- **Versions keep the page and its history.** A restore refuses, and changes nothing, when what the page holds now cannot be saved first: saving is off, the page is over 10 MB, or the limit is 1 version. A damaged or missing version list no longer makes the next save delete the stored versions.
+
 ## 1.2.2 (2026-12-11)
 
 ### Security
