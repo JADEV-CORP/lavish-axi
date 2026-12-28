@@ -180,8 +180,9 @@ export class VersionStore {
   }
 
   // A damaged list stops here, before a save could take it for an empty one and delete the objects.
-  // A missing list is an empty one only without objects beside it. The folder is read first: a first
-  // save writes its list before its first object, so an object seen here had a list by then.
+  // Without objects beside it there is nothing to lose, and the list counts as empty. The folder is
+  // read first: a first save creates its list before its first object, so an object seen here had a
+  // list by then.
   async readIndex(key) {
     const dir = this.dirFor(key);
     const names = await readdir(dir).catch((error) => {
@@ -192,11 +193,11 @@ export class VersionStore {
     try {
       index = normalizeIndex(JSON.parse(await readFile(path.join(dir, "index.json"), "utf8")));
     } catch (error) {
-      if (error?.code === "ENOENT" && !names.some((name) => OBJECT_FILE.test(name)))
-        return { format: VERSION_INDEX_FORMAT, next_id: 1, versions: [] };
       if (error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
     }
     if (index) return index;
+    if (!names.some((name) => OBJECT_FILE.test(name)))
+      return { format: VERSION_INDEX_FORMAT, next_id: 1, versions: [] };
     throw versionStoreError(
       "VERSIONS_DAMAGED",
       `The version list of this page is damaged, so no version is saved or restored. Its stored versions are kept in versions/${key} in the state directory. Move that folder away to start a new list.`,
@@ -314,7 +315,15 @@ export class VersionStore {
   async recordUnlocked(key, bytes, { source = "save", restoredFrom, now = new Date() } = {}) {
     const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(String(bytes ?? ""), "utf8");
     const hash = contentHash(buffer);
-    const index = await this.readIndex(key);
+    let index = await this.readIndex(key);
+    if (this.enabled && !index.versions.length && buffer.length <= this.limits.maxVersionBytes) {
+      // Another process may have saved since that read: its list stays, and this save goes on from it.
+      const file = path.join(await this.#ensureDir(key), "index.json");
+      await writeFile(file, JSON.stringify(index), { flag: "wx", mode: 0o600 }).catch((error) => {
+        if (error?.code !== "EEXIST") throw error;
+      });
+      index = await this.readIndex(key);
+    }
     const newest = index.versions[index.versions.length - 1] || null;
     if (!this.enabled)
       return { recorded: false, reason: "disabled", version: newest, hash, count: index.versions.length };
@@ -325,7 +334,6 @@ export class VersionStore {
       return { recorded: false, reason: "too-large", version: newest, hash, count: index.versions.length };
     }
     const dir = await this.#ensureDir(key);
-    if (!newest) await this.#writeIndex(key, index);
     let previousText = null;
     if (newest) {
       try {

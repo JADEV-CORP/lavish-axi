@@ -205,6 +205,30 @@ test("the list stays readable while the first version is being saved", async () 
   });
 });
 
+test("a first save keeps the version another process saved after this one read no list", async () => {
+  for (const [text, count] of [
+    ["b", 2],
+    ["a", 1],
+  ]) {
+    await withStore({}, async (other) => {
+      const store = new VersionStore(other.root);
+      const readIndex = store.readIndex.bind(store);
+      let first = true;
+      store.readIndex = async (key) => {
+        const index = await readIndex(key);
+        if (first) {
+          first = false;
+          await other.record(KEY, page("a"));
+        }
+        return index;
+      };
+      await store.record(KEY, page(text));
+      assert.equal((await other.list(KEY)).length, count, `saving "${text}" after "a"`);
+      assert.deepEqual((await other.read(KEY, 1)).bytes, page("a"), "the other process's version is still there");
+    });
+  }
+});
+
 test("concurrent records for one page keep every distinct save", async () => {
   await withStore({}, async (store) => {
     await Promise.all(["a", "b", "c", "d"].map((text) => store.record(KEY, page(text))));

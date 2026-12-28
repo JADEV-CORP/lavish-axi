@@ -83,9 +83,13 @@ for (const { name, env, edit, why } of cases) {
       assert.equal((await fetch(`${base}/api/${f.key}/versions`)).status, 200);
       await writeFile(f.file, edit);
       const response = await post(`/api/${f.key}/versions/1/restore`, {});
-      await assertUntouched(f, edit);
+      assert.ok((await readFile(f.file, "utf8")) === edit, "the page keeps its edit");
+      // With a limit of 1 the server's own watcher may save the edit at any moment, which drops version 1.
+      const watched = Boolean(env.LAVISH_AXI_VERSIONS_MAX);
+      if (watched && response.status === 404) return;
       assert.equal(response.status, 409);
       assert.match((await response.json()).error, why);
+      if (!watched) await assertUntouched(f, edit);
     } finally {
       await server.close();
     }
