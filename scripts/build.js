@@ -79,7 +79,7 @@ await esbuild.build({
 });
 
 // Whiteboard frame: a self-contained browser bundle (Excalidraw + the Mermaid
-// converter + its exactly-pinned mermaid + React) served from
+// converter + React) served from
 // /whiteboard-assets/ by an embedded frame for every rendered Mermaid diagram
 // in a `.mermaid` container.
 // Everything is vendored so the eagerly loaded whiteboards work fully offline.

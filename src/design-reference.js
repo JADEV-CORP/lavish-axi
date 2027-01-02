@@ -3,7 +3,7 @@ import { listPlaybooks, PLAYBOOK_ROUTER_INSTRUCTION } from "./playbooks.js";
 export const TAILWIND_BROWSER_VERSION = "4.2.4";
 export const DAISYUI_VERSION = "5.5.19";
 export const INTER_FONT_VERSION = "5.3.0";
-export const MERMAID_VERSION = "11.15.0";
+export const MERMAID_VERSION = "11.17.2";
 
 export const DESIGN_CDN_URLS = {
   tailwind: `https://cdn.jsdelivr.net/npm/@tailwindcss/browser@${TAILWIND_BROWSER_VERSION}/dist/index.global.js`,

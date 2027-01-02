@@ -192,11 +192,12 @@ export function restoreMermaidLabelLineBreaks(elements, { measure } = {}) {
 // very wide items are capped by width instead.
 export const LIBRARY_ICON_HEIGHT = 64;
 export const LIBRARY_ICON_MAX_WIDTH = 120;
-// Icon nodes are about 50px taller than the boxes Mermaid lays out, so the
-// gap along that axis needs Mermaid's default 50px plus that growth, or
-// neighbours overlap. The other axis keeps Mermaid's default.
-export const LIBRARY_ICON_GROWN_SPACING = 100;
-const MERMAID_DEFAULT_SPACING = 50;
+// Icon nodes are taller than the boxes the converter lays out. Along that axis
+// the gap gets this much more, or neighbours overlap. The other axis keeps the
+// converter's own spacing.
+export const LIBRARY_ICON_GROWTH = 60;
+const CONVERTER_NODE_SPACING = 60;
+const CONVERTER_RANK_SPACING = 72;
 const LIBRARY_ICON_PADDING = 8;
 const LIBRARY_ICON_LABEL_GAP = 6;
 const LIBRARY_ICON_ARROW_GAP = 4;
@@ -258,23 +259,78 @@ function commonBounds(elements) {
 }
 
 /**
- * Extra Mermaid config for a diagram that places at least one icon. The
- * converter merges `flowchart` shallowly over its own, so its linear curve is
- * restated here.
+ * The source with wider spacing when the diagram places at least one icon. The
+ * converter reads spacing only from the source. The directive goes before the
+ * diagram's own directives, so those still win, and it replaces the converter's
+ * whole `flowchart` config, so its linear curve is restated here.
  * @param {{ item: unknown }[]} icons
  * @param {string} source
- * @returns {{ flowchart?: { curve: "linear", nodeSpacing: number, rankSpacing: number } }}
+ * @returns {string}
  */
-export function libraryIconMermaidConfig(icons, source) {
-  if (!(Array.isArray(icons) && icons.some((icon) => icon.item))) return {};
+export function withLibraryIconSpacing(icons, source) {
+  if (!(Array.isArray(icons) && icons.some((icon) => icon.item))) return source;
   const leftRight = /^(?:flowchart|graph)\s+(LR|RL)\b/i.test(mermaidHeaderLine(source));
-  return {
-    flowchart: {
-      curve: "linear",
-      nodeSpacing: leftRight ? LIBRARY_ICON_GROWN_SPACING : MERMAID_DEFAULT_SPACING,
-      rankSpacing: leftRight ? MERMAID_DEFAULT_SPACING : LIBRARY_ICON_GROWN_SPACING,
-    },
+  const flowchart = {
+    curve: "linear",
+    nodeSpacing: CONVERTER_NODE_SPACING + (leftRight ? LIBRARY_ICON_GROWTH : 0),
+    rankSpacing: CONVERTER_RANK_SPACING + (leftRight ? 0 : LIBRARY_ICON_GROWTH),
   };
+  const frontmatter = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/.exec(source)?.[0] ?? "";
+  return `${frontmatter}%%{init: ${JSON.stringify({ flowchart })}}%%\n${source.slice(frontmatter.length)}`;
+}
+
+// The converter draws a subgraph as a box `<id>` and a title band `<id>__title`.
+function subgraphTitleBoxes(elements) {
+  const elementsById = byId(elements);
+  const boxes = new Map();
+  for (const el of elements) {
+    if (el.type !== "rectangle" || el.strokeColor !== "transparent" || !String(el.id).endsWith("__title")) continue;
+    const box = elementsById.get(el.id.slice(0, -"__title".length));
+    if (box) boxes.set(el.id, box);
+  }
+  return boxes;
+}
+
+/**
+ * Groups each subgraph with what is in it, so that dragging a subgraph takes
+ * its title, nodes and inner arrows along. The converter leaves them ungrouped
+ * because materializing a group pulls its elements together in z-order, which
+ * puts arrows above nodes. Call this on materialized elements, whose order is
+ * already settled.
+ * @param {any[]} elements
+ * @returns {any[]}
+ */
+export function groupSubgraphElements(elements) {
+  const area = (box) => box.width * box.height;
+  // groupIds go from the innermost group to the outermost.
+  const boxes = [...subgraphTitleBoxes(elements).values()].sort((a, b) => area(a) - area(b));
+  if (boxes.length === 0) return elements;
+  // The centre decides: an icon node can outgrow the box drawn around it.
+  const inside = (el, box) => {
+    const x = el.x + el.width / 2;
+    const y = el.y + el.height / 2;
+    return area(el) <= area(box) && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+  };
+  const groups = new Map();
+  for (const el of elements) {
+    if (el.type === "arrow" || el.containerId) continue;
+    groups.set(
+      el.id,
+      boxes.filter((box) => inside(el, box)).map((box) => `subgraph_group_${box.id}`),
+    );
+  }
+  for (const el of elements) {
+    if (el.type !== "arrow") continue;
+    const end = groups.get(el.endBinding?.elementId) ?? [];
+    groups.set(
+      el.id,
+      (groups.get(el.startBinding?.elementId) ?? []).filter((group) => end.includes(group)),
+    );
+  }
+  return elements.map((el) => {
+    const added = groups.get(el.containerId || el.id) ?? [];
+    return added.length > 0 ? { ...el, groupIds: [...(el.groupIds ?? []), ...added] } : el;
+  });
 }
 
 export function libraryIconSize(item) {
@@ -725,7 +781,16 @@ function boundTextByContainer(elements) {
   for (const el of elements) {
     if (el.type === "text" && el.containerId) map.set(el.containerId, el);
   }
+  for (const [titleId, box] of subgraphTitleBoxes(elements)) {
+    if (map.has(titleId)) map.set(box.id, map.get(titleId));
+  }
   return map;
+}
+
+// Summaries report a subgraph as one box that carries its title.
+function withoutSubgraphTitles(elements) {
+  const titles = subgraphTitleBoxes(elements);
+  return elements.filter((el) => !titles.has(el.id) && !titles.has(el.containerId));
 }
 
 function elementLabel(el, boundText) {
@@ -763,12 +828,12 @@ function arrowEndpoints(el, elementsMap, boundText) {
 // counts. Bound label text elements are folded into their containers so a
 // renamed node reads as one "relabeled" change, not a moved text element.
 export function summarizeSceneEdits(baselineElements, editedElements, { maxLines = SUMMARY_MAX_LINES } = {}) {
-  const baseline = liveElements(baselineElements);
-  const edited = liveElements(editedElements);
+  const baselineText = boundTextByContainer(liveElements(baselineElements));
+  const editedText = boundTextByContainer(liveElements(editedElements));
+  const baseline = withoutSubgraphTitles(liveElements(baselineElements));
+  const edited = withoutSubgraphTitles(liveElements(editedElements));
   const baselineMap = byId(baseline);
   const editedMap = byId(edited);
-  const baselineText = boundTextByContainer(baseline);
-  const editedText = boundTextByContainer(edited);
 
   const stats = { added: 0, removed: 0, moved: 0, relabeled: 0, drawn: 0 };
   const lines = [];

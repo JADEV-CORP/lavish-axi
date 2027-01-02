@@ -2,18 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-// The Mermaid-to-Excalidraw converter reaches into mermaid's rendered DOM and
-// diagram.db internals, and versions past 11.13.0 silently degrade class/ER/
-// state diagrams and subgraph flowcharts to non-editable image fallbacks
-// (mermaid-to-excalidraw#108). The whiteboard bundle therefore pins mermaid
-// EXACTLY - independent of the newer Mermaid CDN version artifacts use for
-// rendering. If a bump is attempted, this test forces a deliberate re-probe of
-// native conversion before it lands.
+// The whiteboard relies on details of the converter and the editor: the ids they
+// keep, how a subgraph is drawn, when fonts load. Both are pinned exactly, so a
+// bump is deliberate and runs test/whiteboard-render.browser.test.js first.
 
 const REQUIRED_EXACT_PINS = {
-  mermaid: "11.12.1",
   "@excalidraw/excalidraw": "0.18.1",
-  "@excalidraw/mermaid-to-excalidraw": "2.2.2",
+  "@excalidraw/mermaid-to-excalidraw": "3.6.0",
 };
 
 function readJson(path) {
@@ -27,9 +22,11 @@ test("whiteboard dependencies are pinned exactly in package.json", () => {
   }
 });
 
-test("the installed mermaid the whiteboard bundles is the pinned version", () => {
-  const installed = readJson("../node_modules/mermaid/package.json");
-  assert.equal(installed.version, REQUIRED_EXACT_PINS.mermaid);
+// Excalidraw asks for converter 2.x, which brings Mermaid 11.12 and its advisories back.
+test("the bundle has one converter and no Mermaid", () => {
+  const lock = readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8");
+  const locked = new Set(lock.match(/(?<=^ {2}["']?)(?:@excalidraw\/mermaid-to-excalidraw|mermaid)@[\d.]+/gm));
+  assert.deepEqual([...locked], ["@excalidraw/mermaid-to-excalidraw@3.6.0"]);
 });
 
 test("the converter and editor resolve to their pinned versions", () => {

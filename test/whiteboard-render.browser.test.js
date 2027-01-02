@@ -209,3 +209,25 @@ test("library icon nodes keep their arrows attached and panel inserts stay named
   assert.equal(result.dropped, 2);
   assert.match(result.summary, /^Added library item fixture\/Gear near \(/);
 });
+
+test("every diagram type the whiteboard edits converts to native shapes", { timeout: 90_000 }, async (t) => {
+  const result = await runBrowserFixture(t, "excalidraw-native-conversion");
+  if (!result) return;
+  assert.deepEqual(result.converted, [
+    "flowchart",
+    "subgraph",
+    "sequence",
+    "class",
+    "er",
+    "state",
+    "gantt",
+    "quadrant",
+    "timeline",
+  ]);
+  assert.deepEqual(result.subgraphMove, [
+    'Moved by (200, 0): rectangle "Public API" (api)',
+    "Moved by (200, 0): arrow (a_b)",
+    'Moved by (200, 0): rectangle "a" (a)',
+    'Moved by (200, 0): rectangle "b" (b)',
+  ]);
+});

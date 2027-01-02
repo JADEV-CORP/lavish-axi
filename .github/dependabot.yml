@@ -12,9 +12,8 @@ updates:
       exclude:
         - axi-sdk-js
     ignore:
-      # Pinned exactly for the whiteboard converter. A bump needs a live re-probe of native
-      # Mermaid conversion first (docs/invariants.md, test/whiteboard-pins.test.js).
-      - dependency-name: "mermaid"
+      # Pinned exactly for the whiteboard. Bump by hand and check the diagrams
+      # (docs/invariants.md, test/whiteboard-pins.test.js).
       - dependency-name: "@excalidraw/excalidraw"
       - dependency-name: "@excalidraw/mermaid-to-excalidraw"
     commit-message:

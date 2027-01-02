@@ -7,11 +7,11 @@ import { createRoot } from "react-dom/client";
 import "@excalidraw/excalidraw/index.css";
 
 import {
-  libraryIconMermaidConfig,
   placeLibraryIcons,
   prepareLibraryIconSkeletons,
   restoreMermaidLabelLineBreaks,
   summarizeSceneEdits,
+  withLibraryIconSpacing,
 } from "../../src/whiteboard-core.js";
 import {
   findLibraryItem,
@@ -92,9 +92,8 @@ async function convert(source) {
     ...directive,
     item: findLibraryItem(libraries, directive.ref),
   }));
-  const parsed = await parseMermaidToExcalidraw(source, {
+  const parsed = await parseMermaidToExcalidraw(withLibraryIconSpacing(icons, source), {
     themeVariables: { fontSize: "16px" },
-    ...libraryIconMermaidConfig(icons, source),
   });
   const { skeletons, missing } = prepareLibraryIconSkeletons(restoreMermaidLabelLineBreaks(parsed.elements), icons, {
     labelFontSize: 16,
