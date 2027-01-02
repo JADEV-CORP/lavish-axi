@@ -34,7 +34,7 @@ import {
   conversionUsesUnverifiedLibraries,
   createWhiteboardPersistencePayload,
   findDuplicateElementIds,
-  libraryIconMermaidConfig,
+  groupSubgraphElements,
   placeLibraryIcons,
   prepareLibraryIconSkeletons,
   repairSavedSceneTextMetrics,
@@ -45,6 +45,7 @@ import {
   sceneIsImageFallback,
   summarizeSceneEdits,
   WHITEBOARD_TEXT_METRICS_VERSION,
+  withLibraryIconSpacing,
 } from "./whiteboard-core.js";
 import { findLibraryItem, parseLibraryIconDirectives, toExcalidrawLibraryItems } from "./whiteboard-libraries.js";
 import { whiteboardPresetId, whiteboardThemeCss } from "./theme-presets.js";
@@ -461,9 +462,8 @@ async function convertSource(source) {
     ...directive,
     item: findLibraryItem(state.libraries, directive.ref),
   }));
-  const { elements: parsedSkeletons, files } = await parseMermaidToExcalidraw(source, {
+  const { elements: parsedSkeletons, files } = await parseMermaidToExcalidraw(withLibraryIconSpacing(icons, source), {
     themeVariables: { fontSize: `${MERMAID_FONT_SIZE}px` },
-    ...libraryIconMermaidConfig(icons, source),
   });
   const { skeletons, missing } = prepareLibraryIconSkeletons(restoreMermaidLabelLineBreaks(parsedSkeletons), icons, {
     labelFontSize: MERMAID_FONT_SIZE,
@@ -476,7 +476,7 @@ async function convertSource(source) {
     if (findDuplicateElementIds(elements).length > 0) {
       elements = convertToExcalidrawElements(input, { regenerateIds: true });
     }
-    return elements;
+    return groupSubgraphElements(elements);
   };
   const elements = placeLibraryIcons(
     restoreMermaidLabelLineBreaks(

@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Security
+
+- **No Mermaid in the whiteboard.** The whiteboard converts diagrams with `@excalidraw/mermaid-to-excalidraw` 3.6.0, which no longer needs Mermaid. This clears the 16 Mermaid alerts. New pages load Mermaid 11.17.2 from the CDN instead of 11.15.0. `ws` 8.23.4 fixes four denial-of-service advisories in the server.
+
 ### Changed
 
+- **Whiteboard layout.** Diagrams open with new node sizes, spacing and arrow routes. Gantt charts, quadrant charts and timelines are now editable shapes. Scenes you already saved stay as they are.
 - **Faster commands.** Commands such as `lavish --version` and `lavish playbook` start about twice as fast: the CLI loads `express` only when it starts the server.
 
 ### Fixed

@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  groupSubgraphElements,
   conversionUsesUnverifiedLibraries,
   createWhiteboardPersistencePayload,
   findDuplicateElementIds,
-  LIBRARY_ICON_GROWN_SPACING,
   LIBRARY_ICON_HEIGHT,
   LIBRARY_ICON_MAX_WIDTH,
-  libraryIconMermaidConfig,
   libraryIconSize,
   normalizeExcalidrawSceneTarget,
   placeLibraryIcons,
@@ -20,6 +19,7 @@ import {
   sceneIsImageFallback,
   summarizeSceneEdits,
   SUMMARY_MAX_LINE_CHARS,
+  withLibraryIconSpacing,
 } from "../src/whiteboard-core.js";
 
 function rect(id, opts = {}) {
@@ -746,25 +746,82 @@ function itemOfSize(width, height) {
   return { ref: "x/y", elements: [{ id: "r", type: "rectangle", x: 0, y: 0, width, height }] };
 }
 
-test("libraryIconMermaidConfig adds spacing only on the axis icon nodes grow along", () => {
+test("withLibraryIconSpacing widens only the axis icon nodes grow along", () => {
   const icon = [{ item: lambdaItem() }];
-  assert.deepEqual(libraryIconMermaidConfig([], "flowchart TB"), {});
-  assert.deepEqual(libraryIconMermaidConfig([{ item: null }], "flowchart TB"), {});
+  const directive = (nodeSpacing, rankSpacing) =>
+    `%%{init: {"flowchart":{"curve":"linear","nodeSpacing":${nodeSpacing},"rankSpacing":${rankSpacing}}}}%%\n`;
+  assert.equal(withLibraryIconSpacing([], "flowchart TB"), "flowchart TB");
+  assert.equal(withLibraryIconSpacing([{ item: null }], "flowchart TB"), "flowchart TB");
   // Icon nodes grow taller: in a top-down chart that is the gap between ranks,
   // in a left-right chart the gap between nodes of one rank.
-  assert.deepEqual(libraryIconMermaidConfig(icon, "flowchart TB\n  a --> b"), {
-    flowchart: { curve: "linear", nodeSpacing: 50, rankSpacing: LIBRARY_ICON_GROWN_SPACING },
+  for (const source of ["flowchart TB\n  a --> b", "%% note\ngraph TD\n  a --> b", "flowchart"]) {
+    assert.equal(withLibraryIconSpacing(icon, source), directive(60, 132) + source);
+  }
+  for (const source of ["flowchart LR\n  a --> b", "flowchart RL"]) {
+    assert.equal(withLibraryIconSpacing(icon, source), directive(120, 72) + source);
+  }
+  // Front matter must stay first, and the diagram's own directive must come last to win.
+  const frontmatter = "---\ntitle: Orders\n---\n";
+  const own = '%%{init: {"flowchart": {"nodeSpacing": 200}}}%%\nflowchart LR\n  a --> b';
+  assert.equal(withLibraryIconSpacing(icon, frontmatter + own), frontmatter + directive(120, 72) + own);
+});
+
+function subgraphScene() {
+  const at = (id, x, y, width, height, opts) => ({ ...rect(id, { x, y, width, height, groupIds: [], ...opts }) });
+  const arrow = (id, from, to) => ({
+    id,
+    type: "arrow",
+    x: 0,
+    y: 0,
+    groupIds: [],
+    startBinding: { elementId: from },
+    endBinding: { elementId: to },
   });
-  assert.deepEqual(libraryIconMermaidConfig(icon, "%% note\ngraph TD\n  a --> b"), {
-    flowchart: { curve: "linear", nodeSpacing: 50, rankSpacing: LIBRARY_ICON_GROWN_SPACING },
-  });
-  assert.deepEqual(libraryIconMermaidConfig(icon, "flowchart LR\n  a --> b"), {
-    flowchart: { curve: "linear", nodeSpacing: LIBRARY_ICON_GROWN_SPACING, rankSpacing: 50 },
-  });
-  assert.deepEqual(libraryIconMermaidConfig(icon, "flowchart RL"), libraryIconMermaidConfig(icon, "flowchart LR"));
-  assert.deepEqual(libraryIconMermaidConfig(icon, "flowchart"), libraryIconMermaidConfig(icon, "flowchart TB"));
-  const frontmatter = "---\nconfig:\n  flowchart:\n    curve: basis\n---\nflowchart LR\n  a --> b";
-  assert.deepEqual(libraryIconMermaidConfig(icon, frontmatter), libraryIconMermaidConfig(icon, "flowchart LR"));
+  return [
+    at("vpc", 0, 0, 400, 400),
+    at("api", 20, 40, 200, 200),
+    at("vpc__title", 10, 5, 100, 30, { strokeColor: "transparent" }),
+    at("api__title", 30, 45, 100, 30, { strokeColor: "transparent" }),
+    at("a", 40, 80, 50, 40),
+    // An icon node that grew past the bottom of its subgraph.
+    at("b", 40, 160, 50, 100),
+    at("c", 300, 300, 50, 40),
+    at("out", 600, 0, 50, 40),
+    boundLabel("vpc-text", "vpc__title", "Network"),
+    boundLabel("api-text", "api__title", "Public API"),
+    boundLabel("a-text", "a", "Gateway"),
+    arrow("a_b", "a", "b"),
+    arrow("b_c", "b", "c"),
+    arrow("c_out", "c", "out"),
+  ];
+}
+
+test("groupSubgraphElements groups members from the inner subgraph to the outer and keeps the order", () => {
+  const scene = subgraphScene();
+  const grouped = groupSubgraphElements(scene);
+  assert.deepEqual(
+    grouped.map((el) => el.id),
+    scene.map((el) => el.id),
+  );
+  const groups = Object.fromEntries(grouped.map((el) => [el.id, el.groupIds ?? []]));
+  const inner = ["subgraph_group_api", "subgraph_group_vpc"];
+  for (const id of ["api", "api__title", "api-text", "a", "a-text", "b", "a_b"])
+    assert.deepEqual(groups[id], inner, id);
+  for (const id of ["vpc", "vpc__title", "vpc-text", "c", "b_c"]) assert.deepEqual(groups[id], [inner[1]], id);
+  for (const id of ["out", "c_out"]) assert.deepEqual(groups[id], [], id);
+});
+
+test("summarizeSceneEdits reports a subgraph once, under its title", () => {
+  const before = groupSubgraphElements(subgraphScene());
+  const moved = before.map((el) => (el.groupIds?.includes("subgraph_group_api") ? { ...el, x: el.x + 100 } : el));
+  const { lines } = summarizeSceneEdits(before, moved);
+  assert.equal(lines[0], 'Moved by (100, 0): rectangle "Public API" (api)');
+  assert.ok(!lines.some((line) => line.includes("__title")));
+
+  const renamed = before.map((el) => (el.id === "api-text" ? { ...el, text: "Partner API" } : el));
+  assert.deepEqual(summarizeSceneEdits(before, renamed).lines, [
+    'Relabeled rectangle (api): "Public API" -> "Partner API"',
+  ]);
 });
 
 test("libraryIconSize scales every item to one icon height within a width cap", () => {

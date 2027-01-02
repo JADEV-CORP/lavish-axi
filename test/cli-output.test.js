@@ -435,7 +435,7 @@ test("design output prints copy-pasteable CDN URLs so agents can opt in to Daisy
     output.whiteboard_tooling.cdn_urls.mermaid,
     /^https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\/mermaid\.esm\.min\.mjs$/,
   );
-  assert.equal(output.whiteboard_tooling.versions.mermaid, "11.15.0");
+  assert.equal(output.whiteboard_tooling.versions.mermaid, "11.17.2");
   assert.equal("opt_out" in output.design, false);
   assert.equal("rule" in output.design, false);
   assert.equal(output.design.latest_docs, "https://daisyui.com/components/");
